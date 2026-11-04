@@ -4,4 +4,5 @@ A camera-based defense system for people who have had enough of witnessing other
 ## Documentation
 
 - [Product requirements document](docs/PRD.md)
+- [Phase task breakdown and execution checklist](docs/PHASETASK.md)
 - [AI assistance disclosure and usage log](docs/AI_DISCLOSURE.md)

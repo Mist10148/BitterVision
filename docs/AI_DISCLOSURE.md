@@ -24,6 +24,7 @@ The following record covers the visible BitterVision planning conversation and t
 | AI-001 | November 5, 2026 | OpenAI Codex assistant | Read the supplied project proposal and noted the team's estimated timeline and milestones. | Planning acknowledgement and scope summary in chat. | Checked against the supplied text; no independent organizer verification. |
 | AI-002 | November 5, 2026 | OpenAI Codex assistant using web search and Context7 documentation tools | Researched a feasible fixed-camera implementation for the stated RTX 4050 6 GB laptop. Consulted MediaPipe, LaMa, ProPainter, Ultralytics, and GitHub documentation. Read the mechanics and inspected the initial local repository. | Recommendations for pose/masks, temporal gesture rules, participant association, immediate covering, cached inpainting, testing, and competition preparation. | Sources consulted; no installation, inference, hardware benchmark, camera test, or license clearance performed. |
 | AI-003 | November 5, 2026 | OpenAI Codex assistant | At the user's request, drafted the PRD and this AI disclosure from the supplied materials and prior research; added README links. | `docs/PRD.md`, `docs/AI_DISCLOSURE.md`, and documentation links in `README.md`. | AI-authored draft. Repository/document checks do not constitute human approval or hardware validation. Team review pending. |
+| AI-004 | November 5, 2026 | OpenAI Codex assistant | At the user's request, inspected examples of their earlier phase-task format and converted the BitterVision PRD/submitted timeline into detailed phased checkboxes, validation steps, check-in tasks, and submission/demo steps. | `docs/PHASETASK.md`, README navigation, and this disclosure entry. | Planning/documentation assistance only. Future implementation, benchmarks, human reviews, permissions, and submissions remain unverified. |
 
 No autonomous sub-agents were used in these recorded tasks. No application logic, model training, model inference, or automated development of a complete application was performed in them. The files produced here are documentation, not evidence that the proposed system works.
 
@@ -95,6 +96,7 @@ Keep records concise and link to real commits, reports, or consented recordings 
 | Artifact or decision | Human reviewer | Review date | Changes/decision | Evidence |
 | --- | --- | --- | --- | --- |
 | PRD version 0.1 | Pending | Pending | Not yet approved | Pending |
+| Phase-task execution plan | Pending | Pending | Timeline-aligned planning draft; implementation tasks not completed | Pending |
 | MediaPipe/LaMa baseline selection | Pending | Pending | Feasibility tests required | Pending |
 | Hardware performance targets | Pending | Pending | Unmeasured proposed targets | Pending |
 | This disclosure and completeness across the team | Pending | Pending | Team members must add other usage | Pending |

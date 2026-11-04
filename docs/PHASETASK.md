@@ -1,0 +1,771 @@
+# BitterVision — Phase Task Breakdown
+
+**Team:** Team Cyfer  
+**Development:** November 4–27, 2026  
+**Rehearsal:** November 28, 2026  
+**Demo Day:** November 29, 2026  
+**Timezone:** Philippine Time (PHT, UTC+8)  
+**Status:** Execution plan drafted November 5, 2026; application implementation and hardware validation pending  
+**Specification:** [PRD](PRD.md)  
+**AI usage record:** [AI disclosure](AI_DISCLOSURE.md)
+
+## How to use this checklist
+
+This is the step-by-step execution plan for the submitted BitterVision timeline. Follow the numbered tasks in dependency order within each phase. Work can overlap between team members when inputs are ready, but a later date is not a reason to skip an unfinished dependency.
+
+- `[ ]` means not yet verified complete. Add `IN PROGRESS` or `BLOCKED` in a task note when needed; do not invent a third checkbox syntax.
+- `[x]` means the described output exists and its relevant check has passed. A written plan is not a completed implementation.
+- Record the human owner, completion date, commit or artifact, checks, results, and unresolved limitations when closing each task group.
+- Existing documentation drafts are marked separately from human approval. No model, camera, tracking, or submission task is pre-checked.
+- Conditional alternatives are explicitly labeled. Record `NOT NEEDED — reason` when the condition is false; do not mark an unperformed experiment as successful.
+- Complete required work first. Stretch goals at the end do not block completion of the agreed core scope.
+- A missed milestone must be reported honestly at the scheduled check-in. Do not defer the check-in until the software works.
+- Thresholds and speed targets in the PRD are provisional. Record measured results and any explicitly agreed target revision; never check off an unmet target silently.
+- This is a human team execution plan. AI assistance must remain bounded, reviewed, understood, and disclosed under the supplied competition rules.
+
+### What “100% complete” means
+
+All required implementation and validation tasks are verified; stable AI background replacement works in the documented supported setup; the final source version and submission are correct; the presentation and demonstration are delivered. Required tasks marked blocked or deferred prevent a claim of full completion. Optional stretch tasks and unneeded conditional branches are excluded.
+
+A solid cover alone completes the blocking milestone, not the AI background replacement goal. This checklist cannot guarantee a model's feasibility; failed experiments require a documented response and, if necessary, an openly revised scope with the organizers.
+
+### Task completion note
+
+Use this short record under the relevant task group or in its linked evidence:
+
+```text
+Task:
+Human owner / reviewer:
+Status and date (PHT):
+Commit / artifact / evidence location:
+Checks performed and measured result:
+Known limitations or blocker:
+Next action (if incomplete):
+AI usage entry (if applicable):
+```
+
+### Evidence locations to create as work produces them
+
+Keep the documentation small and useful. The paths below are planned artifacts, not files that already exist or mandatory separate reports for every checkbox.
+
+| Artifact | Purpose |
+| --- | --- |
+| `README.md` | Tested installation, model acquisition, run command, controls, and troubleshooting. |
+| `docs/TECHNICAL.md` | Actual architecture, model/checkpoint inventory, calibrated parameters, decisions, and known limits. |
+| `docs/TEST_REPORT.md` | Test clip inventory, evaluation protocol, experiment results, timing/memory measurements, and defects. |
+| `docs/checkins/` | Human-reviewed November 8, 15, and 22 updates and submission evidence references. |
+| `docs/DEMO.md` | Presentation outline, live-demo script, setup checklist, failure recovery, and Q&A preparation. |
+| `docs/AI_DISCLOSURE.md` | Actual assistance, human review, and audit preparation across all team members. |
+| Private evidence storage | Consented clips, images, and logs referenced by stable names; do not commit personal footage by default. |
+| Final submission staging directory | Final slides, documentation, allowed supporting files, audit, and `FINAL_VERSION.txt`. |
+
+Do not add empty reports or a complex tracking system solely to satisfy this table. Add content when the corresponding experiment or implementation exists.
+
+## Timeline and phase overview
+
+These windows match the submitted estimate. Suggested subdates organize work inside the windows; they are not new organizer deadlines.
+
+| Phase | Submitted window | Required outcome | Deadline |
+| --- | --- | --- | --- |
+| 0 | Planning baseline, verified November 5 | Traceable documents and human ownership | Before dependent implementation |
+| 1 | November 4–8: Project Setup and Feasibility | Working environment, camera/pose trials, early real inpainting experiment | Check-in 1: November 8, 6:30 PM |
+| 2 | November 9–15: Gesture Detection, Tracking, and Blocking | Sustained-hug rules, selected tracks/masks, immediate cover, initial interface | Check-in 2: November 15, 6:30 PM |
+| 3 | November 16–22: AI Background Reconstruction and Integration | Valid cached reconstruction, live composition, failure handling, measurements | Check-in 3: November 22, 6:30 PM |
+| 4 | November 23–26: Testing, Refinement, and Presentation | Verified complete flow, stable demo candidate, docs/slides/rehearsal | Ready for final test on November 27 |
+| 5 | November 27: Final Submission | Tested tag, full hash, final audit, checked ZIP, submission receipt | November 27, 8:30 PM |
+| 6 | November 28–29: Demo Preparation and Presentation | Final rehearsal and truthful presentation of submitted version | November 29 Demo Day |
+
+**Final audit timing:** The supplied mechanics mention 6:30 PM in the check-in/audit section and 8:30 PM for the final ZIP. Clarify the audit cutoff with organizers; plan to have the audit ready by 6:30 PM on November 27 until clarified.
+
+**Critical dependency chain:** usable camera input → multiple poses/masks → participant association → sustained interaction → immediate cover → asynchronous inpainting → valid cache/current-frame composition → evaluation → exact final version and submission.
+
+The first inpainting test belongs in Phase 1. A rough worker integration is scheduled in Phase 2 to expose blockers early; Phase 3 remains the main reconstruction/integration window.
+
+---
+
+## Phase 0 — Planning Baseline and Team Ownership
+
+**Window:** Existing planning work, verified November 5; resolve outstanding review before implementing dependent choices.  
+**Goal:** Establish what is being built and distinguish drafts from approved or demonstrated work.  
+**Dependencies:** Supplied proposal, timeline, mechanics, and PRD.
+
+### Task 0.1 — Preserve the current planning baseline
+
+- [x] Create `docs/PRD.md` describing scope, the recommended pipeline, acceptance criteria, risks, and competition obligations. Evidence: the existing PRD draft; this does not mean human approval.
+- [x] Create `docs/AI_DISCLOSURE.md` recording observed research/documentation assistance and pending human review. Evidence: the existing disclosure draft.
+- [x] Create this phase-task document with the submitted date windows and checkbox execution steps. Evidence: `docs/PHASETASK.md`; implementation remains pending.
+- [ ] Have the team review the PRD and record corrections, accepted scope, and the human reviewer/date.
+- [ ] Confirm the core goal: fixed webcam, sustained hug-like gesture, selected participants, immediate cover, and stable generated background without a required empty-scene capture.
+- [ ] Confirm that seamless real-time removal and additional gestures remain stretch goals.
+- [ ] Preserve the supplied proposal, submitted timeline, and organizer mechanics in the team's permitted records; note later rule changes explicitly.
+
+### Task 0.2 — Assign human owners and the team workflow
+
+- [ ] Assign a detection/tracking owner, reconstruction/masking owner, and application/delivery owner among the team; record names without assuming assignments.
+- [ ] Assign a human reviewer for changes in each area so generated or teammate-written changes are understood before integration.
+- [ ] Choose a simple branch/merge convention and one integration branch; keep work reviewable in small commits.
+- [ ] Agree where blockers and daily progress are recorded; the existing Git platform or this document is sufficient.
+- [ ] Agree that a task is complete only after its behavior is checked and evidence is recorded.
+- [ ] Have all members add any earlier AI usage that is not visible in the current disclosure.
+
+**Phase 0 exit evidence:** Reviewed scope, named owners, traceable documents, and an honest initial AI-use record. Documentation existence alone does not close this phase.
+
+---
+
+## Phase 1 — Project Setup and Feasibility
+
+**Window:** November 4–8, 2026. Work from the elapsed part of the window must be verified, not retroactively assumed complete.  
+**Goal:** Prove the basic inputs and candidate models on the actual hardware before building the full application.  
+**Dependencies:** Phase 0 scope decisions.  
+**Suggested order:** Repository/environment → camera → pose/masks and inpainting experiments → feasibility decision → Check-in 1.
+
+### Task 1.1 — Verify private repository and organizer access
+
+- [ ] Verify the remote repository exists, belongs to the intended team/account, and is private.
+- [ ] Verify all team members can access and contribute to it using their own accounts.
+- [ ] Verify `Gerv-G`, `kylecdrck`, `IvanIlagan`, and `schmayterling` have the requested read-only access; do not equate an invitation with accepted/effective permissions.
+- [ ] Resolve any repository-role limitation using a supported arrangement and organizer clarification if necessary; do not make the repository public.
+- [ ] Verify the previously required repository and estimated-timeline submissions were received in the private thread; preserve the actual evidence rather than assuming completion.
+- [ ] Review `.gitignore` for virtual environments, model weights, local recordings, generated outputs, caches, secrets, and local machine settings.
+- [ ] Verify the repository contains no accidentally tracked private footage or credentials before inviting additional access.
+
+**Done when:** Team/admin access and earlier required submissions have verifiable status. Record a blocker if an invitation or organizer response is outstanding.
+
+### Task 1.2 — Establish the actual development environment
+
+- [ ] Record laptop OS, CPU, RAM, GPU model, available VRAM, driver version, webcam model, and available camera resolutions.
+- [ ] Choose a Python version supported by the intended MediaPipe and PyTorch/inpainting packages; prove the installation rather than selecting a version from memory.
+- [ ] Create an isolated project environment and document activation for the team's operating system.
+- [ ] Install the minimal initial dependencies: OpenCV, NumPy, MediaPipe, the chosen PyTorch build, and only the required inpainting integration dependencies.
+- [ ] Verify camera/image imports, a simple array operation, pose model loading, and GPU visibility independently so failures are localized.
+- [ ] Verify an actual small GPU computation succeeds; record the runtime/device used rather than relying only on a reported CUDA flag.
+- [ ] Resolve dependency conflicts before pinning the successfully tested versions.
+- [ ] Add the tested environment setup to the README with one clear local run procedure as soon as the preview exists.
+- [ ] Have another team member reproduce the available environment steps and record machine-specific differences.
+
+**Done when:** A reproducible environment can run the selected basic operations on the laptop; unresolved model compatibility is explicitly recorded for Task 1.5.
+
+### Task 1.3 — Build the fixed-camera preview
+
+- [ ] Implement a small entry point that opens the selected webcam and reads actual frames.
+- [ ] Handle camera-not-found, camera-busy, and frame-read failure with a readable error and clean shutdown.
+- [ ] Display the raw preview with frame size, a monotonic capture/read timestamp, and frame sequence numbers available for debugging.
+- [ ] Distinguish application read time from true sensor exposure time when reporting timestamps; note any camera-buffer timing limitation.
+- [ ] Implement exit behavior that releases the camera and closes windows so the application can restart immediately.
+- [ ] Establish one consistent mirroring convention; retain the source-coordinate mapping for later masks/landmarks.
+- [ ] Secure the webcam, choose the initial full-body framing, and record the demonstrated participant distance and camera angle.
+- [ ] Test stable exposure/focus settings where supported; document any automatic camera behavior that cannot be controlled.
+- [ ] Measure raw capture/preview behavior briefly with two people moving in view and save the baseline settings.
+
+**Done when:** Two participants are visible in a restartable camera preview with known framing and clear failure behavior.
+
+### Task 1.4 — Test multi-person poses and initial segmentation masks
+
+- [ ] Download an official MediaPipe Pose Landmarker candidate and record its source, variant, checksum, and applicable terms.
+- [ ] Use the Tasks API, explicitly configure multiple poses, and enable optional segmentation masks.
+- [ ] Begin with capacity for the pair plus a bystander, then measure whether the configuration is adequate for the actual scene.
+- [ ] Convert camera color order correctly and visualize landmarks on the corresponding source frame.
+- [ ] Display each available person mask separately to inspect which visible body pixels it covers.
+- [ ] Verify resizing, letterboxing if used, and mirroring do not shift landmarks/masks relative to the preview.
+- [ ] Test two people standing apart, approaching, hugging, separating, and briefly crossing.
+- [ ] Record missing people, hidden joints, mask leakage, result-order changes, and frame time during the hug itself.
+- [ ] Compare another official model size only if the first candidate fails materially; record the quality/speed tradeoff.
+- [ ] Keep the result-array index out of any persistent identity assumption; record that association must be implemented in Phase 2.
+
+**Done when:** Annotated evidence shows what the baseline can and cannot observe during supported interactions. A model loading successfully is not enough.
+
+### Task 1.5 — Run the first real inpainting experiment on the RTX 4050
+
+- [ ] Choose a traceable pretrained LaMa/Big-LaMa checkpoint and an inference integration; inspect checkpoint and wrapper provenance/terms separately.
+- [ ] Prove a working inference environment without importing the original research repository's full training stack unnecessarily.
+- [ ] Obtain a consented frame containing two people and create a representative mask over their visible bodies for the feasibility experiment.
+- [ ] Verify the mask convention: which pixel value means “replace,” supported shape, numeric type, padding, and resize behavior.
+- [ ] Run reconstruction with participants already in the source image and without an empty-scene reference.
+- [ ] Compare at least two modest processing sizes, preserving aspect ratio and required padding; begin small enough to avoid consuming the whole GPU budget.
+- [ ] Measure warm-up separately from repeated request-to-result timing; synchronize GPU timing appropriately before interpreting results.
+- [ ] Record peak framework allocation and total device memory use where available, along with other active GPU applications.
+- [ ] Inspect face/body remnants, broken background structure, blur, seams, and implausible generated content.
+- [ ] Save source/mask/result examples privately with settings and observations in `docs/TEST_REPORT.md`.
+- [ ] Repeat with another representative mask/background to avoid accepting a model from a single favorable image.
+- [ ] Record the result honestly if installation, memory, timing, or output quality fails; name the next bounded experiment.
+
+**Done when:** There is an actual measured inpainting result or a documented concrete failure on the demo laptop. Successful Phase 1 experimentation does not yet mean stable video replacement.
+
+### Task 1.6 — Define test data and the first hug rule
+
+- [ ] Obtain consent for saved recordings; agree where clips are stored, who can access them, and when they will be deleted.
+- [ ] Record short initial clips of a sustained hug, a brief hug, walking past, standing close, and briefly facing each other.
+- [ ] Define the visible hug-like interaction the prototype will support, including framing, torso proximity, arm evidence, and persistence.
+- [ ] Define clearly unsupported cases such as arbitrary crowds, strongly obscured bodies, and a moving camera.
+- [ ] Specify torso/arm features in a consistent image coordinate system normalized by observed body size.
+- [ ] Document why person-centered world landmarks do not establish inter-person distance in a shared room coordinate system.
+- [ ] Use 1.5 seconds only as an initial persistence experiment; list confidence, gap, release, and proximity values that still need calibration.
+- [ ] Separate tuning clips from held-out evaluation clips by recording/session and reserve the latter before tuning.
+- [ ] Establish a clip/event naming convention and expected outcome labels; expand the set during Phase 2.
+
+**Done when:** The first detector has an explicit behavioral definition and real positive/negative examples to test against.
+
+### Task 1.7 — Make the feasibility decision and prepare Check-in 1
+
+- [ ] Compare camera throughput, pose/mask behavior, and inpainting evidence against the required product flow.
+- [ ] Select the current baseline and document what remains provisional in `docs/TECHNICAL.md` and the PRD if it changes.
+- [ ] **Conditional:** If MediaPipe fails supported overlap cases, define a bounded YOLO pose/instance-segmentation/ByteTrack comparison and resolve artifact licensing before adoption. Otherwise record this branch as not needed.
+- [ ] **Conditional:** If LaMa cannot run or produces unusable results, document a focused compatibility/model experiment and its effect on the schedule. Do not silently substitute solid covering for reconstruction.
+- [ ] Record selected artifact sources, checksums, runtime versions, device, and license-review status in the model inventory.
+- [ ] Update AI disclosure with actual setup/research/code assistance and human verification.
+- [ ] Draft the November 8 check-in: completed work, real evidence, measured observations, failures, and next steps.
+- [ ] Have a team member review the check-in for accuracy and ensure provisional results are labeled.
+- [ ] Submit Check-in 1 and AI usage details in the designated private thread by **November 8, 6:30 PM PHT**; record the message link or receipt after actual submission.
+
+### Phase 1 exit checklist
+
+- [ ] Camera preview and environment are reproducible.
+- [ ] Two-person pose/mask feasibility and at least one real inpainting attempt are documented.
+- [ ] Detection conditions, evaluation data handling, and unresolved model risks are explicit.
+- [ ] The team has a feasible next implementation step or an escalated blocker with a recovery plan.
+- [ ] Check-in 1 was submitted on time, or the actual missed-deadline status is recorded honestly.
+
+---
+
+## Phase 2 — Gesture Detection, Tracking, and Blocking
+
+**Window:** November 9–15, 2026.  
+**Goal:** Build a responsive, explainable confirmed-hug-to-cover flow and an initial interface.  
+**Dependencies:** Working capture/perception baseline and Phase 1 evidence.  
+**Suggested order:** Tracking/data flow November 9–10; gesture logic November 10–12; masks/controls November 12–14; evaluation and check-in November 15.
+
+### Task 2.1 — Establish aligned perception data and participant tracks
+
+- [ ] Carry frame ID, monotonic timestamp, source dimensions, transform metadata, landmarks, confidence, and masks through perception.
+- [ ] Reject malformed shapes, non-finite coordinates, and unsupported empty outputs without crashing the preview.
+- [ ] Calculate torso position and body scale from sufficiently visible landmarks; handle a missing feature explicitly.
+- [ ] Associate observations one-to-one with existing tracks using plausible position, scale, and motion changes.
+- [ ] Gate large jumps and ambiguous matches rather than forcing every observation into an old identity.
+- [ ] Assign new track IDs and expire lost tracks after a documented bounded interval.
+- [ ] Test model result reordering and ensure it does not swap application identities automatically.
+- [ ] Test crossing, short disappearance, leaving/re-entry, and a bystander entering near the pair.
+- [ ] **Conditional:** If a library tracker is selected, configure it explicitly and associate separate pose/mask outputs; do not assume independently produced IDs match.
+- [ ] Add focused deterministic checks for one-to-one matching and rejecting ambiguous identity transfers.
+
+**Done when:** Tracks remain usable in the supported setup, and uncertain identity is represented as uncertainty rather than a confident wrong match.
+
+### Task 2.2 — Implement the sustained-hug evidence calculation
+
+- [ ] Calculate normalized torso proximity in consistent pixel coordinates, accounting for image aspect ratio.
+- [ ] Calculate usable arm-to-other-torso evidence from visible shoulders, elbows, and wrists.
+- [ ] Combine proximity, arm geometry, and compatible relative movement; do not trigger from proximity alone.
+- [ ] Exclude low-confidence or missing joints from positive evidence rather than filling them with convenient defaults.
+- [ ] Attach candidate evidence to the same pair of participant tracks on successive updates.
+- [ ] Add a debug explanation showing which conditions passed, failed, or were unavailable.
+- [ ] Compare the first rules against recorded hugs and negative interactions; log systematic false positives before tuning.
+- [ ] Document the chosen initial thresholds and their physical/visual meaning so team members can explain them.
+
+**Done when:** Each candidate decision can be explained from visible evidence and tested on the recordings.
+
+### Task 2.3 — Implement timing, confirmation, and release states
+
+- [ ] Implement `DISABLED`, `IDLE`, `CANDIDATE`, `CONFIRMED`, and `RELEASING` behavior as specified in the PRD.
+- [ ] Accumulate qualifying elapsed time from timestamps rather than frame counts.
+- [ ] Bound timing contributions across dropped frames so unobserved long gaps do not count as a sustained hug.
+- [ ] Pause or reset candidate timing according to calibrated missing-evidence tolerance; do not add missing intervals as positive evidence.
+- [ ] Reset the candidate when its pair changes; evidence from multiple pairs must never combine.
+- [ ] Confirm only after the configured duration; emit one event for an ongoing interaction rather than repeated confirmations every frame.
+- [ ] Lock the confirmed pair while allowing only a short, documented trusted-state hold during occlusion.
+- [ ] Apply a separately calibrated release delay on separation or prolonged tracking loss.
+- [ ] Ensure mode-off and explicit reset return to the correct baseline and invalidate the active interaction.
+- [ ] Add deterministic tests for irregular timestamps, brief/long gaps, pair changes, repeated confirmations, release, and reset.
+
+**Done when:** State changes are reproducible and do not depend on the laptop maintaining a particular frame rate.
+
+### Task 2.4 — Build the selected-participant mask and immediate cover
+
+- [ ] Associate each usable mask with its corresponding track on the same source frame.
+- [ ] Combine only the confirmed pair's masks; never cover every detected person by default.
+- [ ] Calibrate small-hole filling, noise removal, and slight dilation at the actual processing resolution.
+- [ ] Use an opaque cover interior and feather only the outer boundary.
+- [ ] Render **EMOTIONAL THREAT DETECTED** immediately after confirmation without waiting for inpainting.
+- [ ] Preserve original pixels outside the effect region and exclude separable bystander pixels.
+- [ ] Keep the current target mask separate from historical mask/cache regions; prevent growing trails as participants move.
+- [ ] Define degraded behavior when identity is trusted but a silhouette is missing; any rectangular fallback must avoid indiscriminate bystander coverage.
+- [ ] Release or expose uncertainty when identity cannot be trusted; do not cover unrelated people from stale guesses.
+- [ ] Test body edges, dark/light clothing, arm gaps, motion, separation, and a visible third person.
+- [ ] Add a synthetic compositing check proving outside-mask pixels remain unchanged.
+
+**Done when:** A supported confirmed interaction produces prompt selected-person covering with documented edge and occlusion limitations.
+
+### Task 2.5 — Build the initial operator interface
+
+- [ ] Display original and filtered panels with equal scale and persistent labels.
+- [ ] Compare the same source frame in both panels; do not disguise temporal mismatch with an unrelated newer original frame.
+- [ ] Add Single Defense Mode enable/disable, reset, sensitivity, and exit controls.
+- [ ] Provide keyboard access and visible shortcut instructions, including an alternative to slider-only sensitivity adjustment.
+- [ ] Restrict sensitivity to tested, explainable parameters without bypassing confidence safeguards.
+- [ ] Show disabled, searching, candidate progress, confirmed/covering, and tracking-uncertain states as readable text.
+- [ ] Add an optional debug display for landmarks, masks, track IDs, and candidate duration.
+- [ ] Measure processed-frame updates and confirmation-to-cover delay separately from raw capture/redraw FPS.
+- [ ] Test control changes while people are moving, while a candidate is active, and immediately after confirmation.
+- [ ] Verify clean exit/restart, readable contrast, and status distinctions that do not depend solely on color.
+
+**Done when:** Another team member can operate the working detection/cover prototype using the displayed controls.
+
+### Task 2.6 — Connect an early asynchronous reconstruction worker
+
+This task exposes integration problems before Phase 3. Full cache behavior and stable output remain Phase 3 work.
+
+- [ ] Wrap the already tested single-frame inference behind one worker using the same application image/mask conventions.
+- [ ] Submit a confirmed interaction's original frame and target mask while the cover remains visible.
+- [ ] Carry frame, scene-generation, and interaction-generation identifiers in the request/result.
+- [ ] Keep one active reconstruction job and at most one newest useful pending request; avoid an unbounded work queue.
+- [ ] Deliver result/error status to the UI without blocking capture or controls.
+- [ ] Reject a late result after mode-off, reset, or a different interaction even if the underlying GPU work could not be canceled.
+- [ ] Demonstrate one successful result arriving, or capture the specific integration failure and recovery plan.
+- [ ] Add a minimal delayed-result check for the stale-generation rejection rule.
+
+**Done when:** The live application can request inference without making the display/control path wait for completion, or the precise blocker is documented before Check-in 2.
+
+### Task 2.7 — Calibrate detection and prepare Check-in 2
+
+- [ ] Expand the consented initial set to at least 10 positive events and 20 negative events across sessions, keeping held-out evaluation separate.
+- [ ] Include walking past, standing close, facing briefly, brief hugs, handshakes, high-fives, crossing paths, and one-person scenes.
+- [ ] Tune only on the tuning portion; record threshold changes and why they were made.
+- [ ] Run the reserved evaluation portion and record event-level counts, missed supported hugs, false triggers, identity switches, and confirmation delays.
+- [ ] Inspect hug-time pose/mask failures and decide whether the selected baseline still satisfies supported framing.
+- [ ] Save at least one successful cover sequence and one informative failure example.
+- [ ] Update technical decisions, current limitations, and actual AI assistance.
+- [ ] Draft and human-review Check-in 2 against the submitted goals, including early integration status.
+- [ ] Submit Check-in 2 by **November 15, 6:30 PM PHT** and record submission evidence.
+
+### Phase 2 exit checklist
+
+- [ ] Supported sustained hugs can be detected, tracked, covered, and released in the prototype.
+- [ ] Ordinary interactions and uncertain identities have been tested; errors are measured rather than hidden.
+- [ ] Basic controls, aligned previews, and readable detection status work.
+- [ ] The reconstruction worker path has been exercised early and any blocker has an explicit owner/next action.
+- [ ] Relevant deterministic checks pass and Check-in 2 has actual submission evidence.
+
+---
+
+## Phase 3 — AI Background Reconstruction and Integration
+
+**Window:** November 16–22, 2026.  
+**Goal:** Replace the visual cover with stable generated content in the supported static scene while preserving responsiveness and truthful fallback behavior.  
+**Dependencies:** Phase 2 detection/masking and a working candidate inpainting runtime.  
+**Suggested order:** Worker/output integration November 16–17; cache/composition November 17–19; edge/failure/performance work November 19–21; evaluation/check-in November 22.
+
+### Task 3.1 — Complete the reconstruction request/result contract
+
+- [ ] Load the selected model once and warm it up deliberately; avoid loading weights for every event.
+- [ ] Validate original image, selected mask, dimensions, mask meaning, and numeric range before inference.
+- [ ] Preserve enough surrounding scene context for reconstruction; record any crop-to-frame transform if cropping is used.
+- [ ] Restore generated output to source coordinates after resizing/padding and validate shape and finite pixel values.
+- [ ] Preserve job identity, scene generation, interaction generation, source time, and generated-region metadata with the result.
+- [ ] Verify the actual selected model/checkpoint/runtime in the model inventory and pin the tested environment.
+- [ ] Confirm the job uses the original frame, not the already painted-over display frame.
+- [ ] Confirm no required empty-scene input or silent prerecorded background is used.
+- [ ] Measure request-to-usable-output latency including preprocessing, device transfer, inference, and output conversion.
+
+**Done when:** A valid inference result is usable in the application's coordinate system with traceable timing and provenance.
+
+### Task 3.2 — Implement the background cache and validity mask
+
+- [ ] Store reconstructed pixels separately from the live camera frame.
+- [ ] Store a validity mask identifying exactly where those cached pixels are usable for the current scene generation.
+- [ ] Initialize validity only for accepted generated regions; do not mark an entire old source frame as clean background.
+- [ ] Keep the current target mask independent of the cache's historical valid region.
+- [ ] Compute the current valid-replacement region as current targets intersecting valid background.
+- [ ] Compute the fallback region as current target pixels without valid reconstruction.
+- [ ] Use original current-frame pixels everywhere outside the current effect; ensure previous target positions become live again.
+- [ ] Add a deterministic check in which a target moves beyond the initial mask and invalid old foreground pixels are never pasted back.
+- [ ] Add a deterministic check that scene reset clears validity and prevents old background reuse.
+
+**Done when:** The cache can be reused without treating old people-containing source pixels as valid background.
+
+### Task 3.3 — Composite reconstruction, cover, and live content
+
+- [ ] Composite available cached background only inside the current valid-replacement region.
+- [ ] Keep opaque visual cover in the current fallback region while inference is unavailable or pending.
+- [ ] Preserve live pixels and visible non-target people outside the selected effect.
+- [ ] Keep the original and filtered preview aligned to the same source frame while perception is asynchronous.
+- [ ] Reject perception results too stale to use safely; prefer the aligned baseline over painting arbitrary old masks onto newer frames.
+- [ ] When new target areas need reconstruction, retain only the newest useful pending request and avoid duplicate queued work.
+- [ ] Accept a result only if its scene/interaction still matches the current state; otherwise discard it.
+- [ ] Show partial/reconstructing status until the intended current effect region is covered by valid reconstruction.
+- [ ] Show **PEACE RESTORED** only when the displayed state justifies it, never for a solid-cover-only frame.
+- [ ] Test walking slightly during the hug, overlapping reconstructed and unreconstructed areas, separation, and a new interaction in another location.
+
+**Done when:** The output transitions from cover to valid generated content without freezing unrelated scene regions or accepting obsolete results.
+
+### Task 3.4 — Reduce flicker and refine boundaries
+
+- [ ] Reuse already accepted background instead of independently regenerating it on every frame.
+- [ ] Retain stable accepted pixels when extending the reconstructed area wherever practical; inspect joins between old and new regions.
+- [ ] Calibrate mask dilation to remove body outlines without unnecessarily erasing scene detail.
+- [ ] Calibrate boundary feathering while keeping the target interior fully replaced.
+- [ ] Test any transition between results for ghosting, body leaks, and smearing before retaining it.
+- [ ] Avoid blind averaging of moving masks or indefinite union of past target masks.
+- [ ] Compare cached output against a per-frame-generation experiment on the same short clip where feasible; record whether stability actually improves.
+- [ ] Inspect reconstructed straight lines, textures, shadows, and scene edges for visible discontinuities.
+- [ ] Record remaining fidelity limitations, including the fact that unseen content is synthesized rather than recovered.
+
+**Done when:** The team can show stable reuse in a supported scene and explain observed artifacts with evidence.
+
+### Task 3.5 — Handle reset, loss, scene changes, and inference failures
+
+- [ ] Invalidate cache/results when the camera reopens or source dimensions/coordinate conventions change.
+- [ ] Make Reset background clear validity and invalidate pending interaction/reconstruction state as documented.
+- [ ] Require operator reset after physical camera adjustment; make this visible in setup/help instructions.
+- [ ] Test lighting changes and moving background objects; document the static-scene limit and recovery action.
+- [ ] On tracking loss, follow the bounded hold/release policy instead of indefinitely hiding an old location.
+- [ ] On model-load failure, invalid output, timeout, or out-of-memory error, retain an operable cover/status path.
+- [ ] Prevent retry storms; use at most a tested bounded retry or require explicit retry/reset.
+- [ ] Ensure a timed-out worker does not cause a second concurrent GPU job to be launched while the first is still running.
+- [ ] Release camera/model/worker resources on exit and verify immediate restart after an error.
+- [ ] Add focused checks for reset during inference, disable during inference, new interaction during inference, and camera reopen with an old result in flight.
+
+**Done when:** Slow or failed inference and obsolete work cannot corrupt the current displayed scene or trap the application in an unusable state.
+
+### Task 3.6 — Measure and tune the integrated pipeline
+
+- [ ] Benchmark the full pipeline with all chosen components active, not just isolated model inference.
+- [ ] Record capture rate, distinct processed-frame rate, frame age, event-to-cover delay, reconstruction latency, and dropped/replaced work.
+- [ ] Record peak total GPU use and framework memory, leaving practical headroom for display/driver/other processes.
+- [ ] Compare supported processing resolutions using the same clip, masks, settings, and measurement method.
+- [ ] Reduce resolution/model cost or scheduling frequency only when the measured quality remains acceptable.
+- [ ] Test reduced precision only if compatible with the actual model's operations and output; compare errors/quality before adopting it.
+- [ ] Confirm queues remain bounded and input age does not grow steadily during repeated interactions.
+- [ ] Measure provisional PRD targets: 15 processed updates/second, p95 display delay at or below 250 ms, p95 confirmed-event-to-cover below 100 ms, and first reconstruction near 3 seconds.
+- [ ] Label any timing proxy or measurement limitation; do not claim sensor-to-screen accuracy from application timestamps alone.
+- [ ] Record targets missed, tuning attempted, remaining limits, and any explicit team-approved scope/target revision.
+
+**Done when:** The selected settings are based on full-pipeline measurements, and claims match those measurements.
+
+### Task 3.7 — Validate integrated scenarios and prepare Check-in 3
+
+- [ ] Test sustained hugs at the documented distances and angles with multiple lighting/clothing examples inside the supported envelope.
+- [ ] Test participant movement, separation/re-entry, temporary occlusion, and a third person in view.
+- [ ] Test uncovered-to-covered, covering-to-reconstructed, partial reconstruction, reset, and recovery from model failure.
+- [ ] Verify the no-empty-scene requirement by starting with participants already visible.
+- [ ] Record representative success and failure clips, settings, and actual measured performance.
+- [ ] Update the PRD/technical notes to reflect actual model choices, behavior, and limitations rather than the initial proposal alone.
+- [ ] Update AI disclosure with the actual assistance used in reconstruction, optimization, and tests.
+- [ ] Draft and human-review Check-in 3, highlighting whether stable replacement is achieved or still blocked.
+- [ ] Submit Check-in 3 by **November 22, 6:30 PM PHT** and record evidence.
+
+### Phase 3 exit checklist
+
+- [ ] A supported interaction can reach usable generated background replacement without a required empty-scene capture.
+- [ ] Current masks, valid cached pixels, and fallback coverage behave correctly as participants move.
+- [ ] Obsolete outputs, resets, failures, and track loss have been verified.
+- [ ] Stability, latency, VRAM, and limitations have measured evidence.
+- [ ] Check-in 3 was submitted with an accurate statement of reconstruction progress.
+
+---
+
+## Phase 4 — Testing, Refinement, and Presentation
+
+**Window:** November 23–26, 2026.  
+**Goal:** Turn the integrated prototype into a reproducible, demonstrable, honestly documented submission.  
+**Dependencies:** Integrated Phase 3 pipeline.  
+**Suggested order:** Regression/defects November 23; controls/performance verification November 24; docs/slides November 25; complete rehearsal and candidate freeze November 26.
+
+### Task 4.1 — Run final behavioral evaluation
+
+- [ ] Freeze evaluation settings before running the held-out clips; preserve the split and label any later retuning.
+- [ ] Run positive and negative events, including all required cases listed in the PRD test matrix.
+- [ ] Record event counts, false positives, false negatives, precision/recall, and false triggers per minute with denominators.
+- [ ] Record confirmation delay separately from intended persistence time and reconstruction delay.
+- [ ] Inspect target identity, mask leakage, bystander corruption, and release behavior on the saved results.
+- [ ] Measure reconstruction quality/stability on comparable static regions and separate real background motion from generated flicker.
+- [ ] Identify any synthetic known-background image test separately from real hidden-background footage; do not claim ground-truth recovery without it.
+- [ ] Run the focused deterministic checks for timing, identity, transforms, compositing, and stale results.
+- [ ] Save a concise final test report with settings, sample counts, failures, and supported operating conditions.
+
+**Done when:** The final behavior is supported by repeatable evidence, including unfavorable cases.
+
+### Task 4.2 — Fix demonstration-critical defects
+
+- [ ] Rank observed problems by impact: crash/freeze, wrong-person masking, invalid/stale reconstruction, frequent missed/false triggers, then visual polish.
+- [ ] Fix root causes in shared processing rather than adding scene-specific exceptions that hide failures.
+- [ ] Add or update one focused regression check for each non-trivial logic fix where deterministic testing is appropriate.
+- [ ] Re-run affected clip scenarios after each fix and broader end-to-end checks only when the change affects the pipeline.
+- [ ] Re-run measurements when resolution, model, scheduling, or rendering behavior changes.
+- [ ] Move unsupported cases into a truthful limitations list; do not mark defects fixed merely because the demo avoids them.
+- [ ] Confirm no remaining defect prevents the supported complete flow; if it does, record the core milestone as incomplete.
+
+**Done when:** Critical supported-flow defects are resolved and remaining limitations are documented with their practical impact.
+
+### Task 4.3 — Complete usability and operator recovery
+
+- [ ] Finalize sensitivity controls and labels using the calibrated ranges; show the actual setting used for the demo.
+- [ ] Verify readable status text for every implemented state, including partial reconstruction and failure.
+- [ ] Verify all controls have usable keyboard access and visible instructions.
+- [ ] Verify the two previews remain aligned, labeled, and readable at the actual presentation resolution.
+- [ ] Ensure debug overlays can be hidden without hiding honest performance/status information.
+- [ ] Have another team member operate startup, mode toggle, reset, sensitivity, recovery, and exit using only the README/help.
+- [ ] Confirm camera/model errors provide actionable instructions rather than raw unexplained exceptions.
+
+**Done when:** The operator can recover from the expected demo interruptions without editing code or relying on the original author.
+
+### Task 4.4 — Verify stability, offline startup, and reproducibility
+
+- [ ] Run at least a ten-minute continuous test with repeated hugs, ordinary movement, mode toggles, reset, and reconstruction.
+- [ ] Verify no increasing queue, growing frame age, persistent memory growth, or GPU exhaustion occurs.
+- [ ] Perform a cold start with networking disabled after model assets are installed; verify no download or API call is required.
+- [ ] Verify the application releases the camera and starts again after normal exit and a handled failure.
+- [ ] Reproduce installation from the recorded dependencies in a fresh environment or clean checkout without overwriting the working demo setup.
+- [ ] Verify model checksums and documented acquisition steps point to the exact permitted artifacts used.
+- [ ] Verify the measured configuration is the configuration loaded by the demo application, without hidden local-only changes.
+- [ ] Record the exact candidate commit and environment used for this validation.
+
+**Done when:** A documented candidate can run offline and survive the full supported flow repeatedly on the demonstration hardware.
+
+### Task 4.5 — Complete technical and user documentation
+
+- [ ] Update the README with actual setup, model acquisition, startup, controls, supported hardware, and recovery instructions.
+- [ ] Complete the model inventory: variant, source, checkpoint checksum, license reference, preprocessing, package versions, and execution device.
+- [ ] Document the actual architecture and data flow, including frame alignment, bounded work queues, generation IDs, masks, and cache validity.
+- [ ] Explain the selected gesture features, confidence handling, persistence/gap/release values, and calibration procedure.
+- [ ] Explain why fixed-camera cached inpainting was selected and why alternatives were rejected or deferred.
+- [ ] Include actual performance and evaluation results with measurement limitations and sample counts.
+- [ ] List known reconstruction, occlusion, dynamic-background, lighting, and camera-motion limitations.
+- [ ] Explain local processing, participant consent, temporary identities, and recording/retention behavior.
+- [ ] Check document links and ensure proposals have not been left phrased as completed features.
+- [ ] Have the responsible human owners review the technical explanation and record their review.
+
+**Done when:** A reviewer can understand, reproduce, and question the actual implementation without relying on the planning chat.
+
+### Task 4.6 — Prepare slides, demonstration script, and Q&A
+
+- [ ] Build a five-minute presentation covering the absurd problem, supported scope, architecture, core engineering decisions, results, and limitations.
+- [ ] Clearly distinguish pretrained model capabilities from the team's interaction logic, integration, caching, calibration, and evaluation work.
+- [ ] Use actual project images/measurements and attribute external diagrams or materials if used.
+- [ ] Prepare a five–seven-minute live script: ordinary actions, sustained hug, alert/cover, reconstruction, small supported movement, separation, and reset/recovery.
+- [ ] Include a brief explanation that generated background is plausible content, not proof of the actual hidden scene.
+- [ ] Prepare a clearly labeled backup recording from the candidate; refresh it if final-version changes affect demonstrated behavior.
+- [ ] Assign presentation segments and operator/participant roles to the team.
+- [ ] Rehearse Q&A on pose occlusion, false triggers, track identity, cache validity, GPU memory, latency, licenses, and AI assistance.
+- [ ] Have each member explain their own implementation and the end-to-end flow without depending on AI-generated wording.
+- [ ] Export slides into the format needed for presentation/submission and test that images/fonts/media display correctly.
+
+**Done when:** Presentation, live-demo script, backup, and technical answers fit the organizer's time allocation and describe the real system.
+
+### Task 4.7 — Review AI usage and prepare the submission candidate
+
+- [ ] Collect actual AI usage from every team member, including code, debugging, tests, documents, and slides.
+- [ ] Record what humans accepted, changed, rejected, and verified; avoid invented contribution percentages.
+- [ ] Complete human review entries for the PRD, chosen models, performance claims, and disclosure.
+- [ ] Obtain the organizer's final audit format and clarify the November 27 audit cutoff in the private thread.
+- [ ] Confirm the submission form/location and any instructions issued after the supplied mechanics.
+- [ ] Stage draft final documents, slides, and permitted supporting files in a submission directory without claiming it is the final package yet.
+- [ ] Review for secrets, unconsented footage, broken links, unlicensed redistribution, temporary files, and misleading claims.
+- [ ] Freeze a candidate by November 26; permit only justified fixes that are retested before the final tag.
+
+### Phase 4 exit checklist
+
+- [ ] All required functional scenarios have test evidence and critical supported-flow defects are resolved.
+- [ ] Continuous-run and offline/reproducibility checks pass on the candidate.
+- [ ] Documentation, slides, script, backup, and AI records describe the same candidate behavior.
+- [ ] The team is ready to perform the final November 27 test and package the exact reference version.
+
+---
+
+## Phase 5 — Final Submission
+
+**Window:** November 27, 2026.  
+**Goal:** Submit a complete package tied to the exact tested source version.  
+**Dependencies:** Phase 4 candidate, final audit instructions, and submission access.  
+**Deadline:** November 27, **8:30 PM PHT**. Prepare the audit by **6:30 PM PHT** unless the organizer confirms another cutoff.
+
+### Task 5.1 — Perform the final project and demonstration test
+
+- [ ] Start the candidate on the actual laptop/webcam with the intended lighting, power, resolution, and settings.
+- [ ] Verify ordinary actions, sustained hug, selected covering, reconstruction, separation, reset, and exit.
+- [ ] Verify model assets are local and offline startup still works.
+- [ ] Run relevant automated checks and record the final results against the exact source state.
+- [ ] Inspect the working tree for uncommitted behavior changes or missing tracked application files.
+- [ ] If a final fix is necessary, review it, rerun affected checks, and repeat the complete demo flow before selecting the final version.
+- [ ] Have a human release owner confirm the source is ready to tag and document known limitations.
+
+**Done when:** The intended final source has passed the relevant final checks; the tag must not be created against an untested substitute.
+
+### Task 5.2 — Complete the final AI audit
+
+- [ ] Consolidate all team members' usage into the required organizer format.
+- [ ] Include research, generated planning documents, phase-task planning, coding/debugging/testing help, and presentation assistance actually used.
+- [ ] Distinguish runtime pretrained models from development assistants.
+- [ ] Verify human-review and measurement claims have real evidence and do not imply the team trained models it only downloaded.
+- [ ] Have the team review the final disclosure for completeness and accuracy.
+- [ ] Complete the audit by the clarified cutoff; use 6:30 PM as the preparation target while ambiguity remains.
+- [ ] Place the final audit in the submission package and follow any separate audit-submission instruction.
+
+**Done when:** The final audit is accurate, reviewed, and included/submitted in the required form—not merely left as the original draft.
+
+### Task 5.3 — Create and verify the final Git reference
+
+- [ ] Commit the final tested source and relevant documentation; confirm the working source matches the tested state.
+- [ ] Choose an actual final tag name and create it on that exact commit.
+- [ ] Push the final commit and tag to the private repository.
+- [ ] Resolve the tag to the full commit hash and verify the remote tag points to the same commit.
+- [ ] Verify designated reviewers can access the repository and final reference.
+- [ ] Generate `FINAL_VERSION.txt` in the submission staging directory using the actual tag and full commit hash.
+- [ ] Verify the file uses `Git Tag:` and `Commit ID:` exactly as requested and contains no placeholder or abbreviated hash.
+- [ ] Keep the version file generation after commit selection; do not try to store a commit's own hash inside that same commit.
+- [ ] Record the final reference in the demo runbook and ensure the application/backup used for presentation corresponds to it.
+
+Required file format:
+
+```text
+Git Tag: <actual-final-tag>
+Commit ID: <full-commit-hash>
+```
+
+**Done when:** The final tag, remote commit, version file, and tested demonstration source agree. Do not silently move the submitted tag afterward.
+
+### Task 5.4 — Assemble and independently inspect the ZIP
+
+- [ ] Include final presentation slides and other materials used during Demo Day.
+- [ ] Include documentation explaining the actual implementation, architecture, setup, models, decisions, results, and limitations.
+- [ ] Include the final AI audit and permitted supporting evidence needed for evaluation.
+- [ ] Include `FINAL_VERSION.txt` at an easy-to-find location in the ZIP.
+- [ ] Exclude virtual environments, caches, secrets, unconsented recordings, and large model artifacts whose redistribution is not required or permitted.
+- [ ] Note that the mechanics do not require the application/executable in the ZIP; include reproducible source/model acquisition information instead.
+- [ ] Create the ZIP, extract a copy into a separate staging location, and inspect the extracted contents.
+- [ ] Open the extracted slides and documents; verify local links/media or provide clear bundled paths where the format requires them.
+- [ ] Verify the extracted version file matches the remote final tag and full commit hash.
+- [ ] Have a second team member review the final package for omissions and stale placeholders.
+
+**Done when:** The actual ZIP, not just its source directory, has been opened and checked.
+
+### Task 5.5 — Submit and preserve evidence
+
+- [ ] Submit the reviewed final ZIP through the organizer's designated form/channel before **November 27, 8:30 PM PHT**.
+- [ ] Verify that the submitted file is the reviewed ZIP and that the upload/submission completed successfully.
+- [ ] Save the receipt/message link, submitted filename, timestamp, and a copy of the exact submitted package.
+- [ ] Record actual submission status in this tracker or a separate release record without altering the already submitted tag.
+- [ ] Do not assume a replacement is allowed: if correction is necessary, contact facilitators with a valid reason and follow the single-request resubmission policy.
+
+### Phase 5 exit checklist
+
+- [ ] Final tested source, tag, full commit ID, and demo reference match.
+- [ ] Reviewed slides, documentation, supporting material, version file, and audit are in the verified ZIP.
+- [ ] Submission and any separate audit action have actual completion evidence.
+- [ ] The exact submitted package and source reference are preserved.
+
+Post-tag administrative evidence may be recorded in a separate note or later documentation commit. It must not be represented as a change to the submitted application version.
+
+---
+
+## Phase 6 — Demo Preparation and Presentation
+
+**Window:** November 28–29, 2026.  
+**Goal:** Present the submitted project reliably and explain the engineering honestly.  
+**Dependencies:** Final submitted reference and prepared presentation materials.
+
+### Task 6.1 — November 28: Rehearse the exact submitted version
+
+- [ ] Start the application from the final tagged source and confirm the environment/settings match the documented demo configuration.
+- [ ] Check webcam mount, framing, lighting, power supply, display connection, and local model files.
+- [ ] Confirm consenting participants and their positions/actions for the live demonstration.
+- [ ] Rehearse the five-minute presentation and record the actual duration.
+- [ ] Rehearse the five–seven-minute live demonstration, including ordinary-action negatives and the full hug-to-reconstruction flow.
+- [ ] Rehearse the five-minute technical Q&A and distribute answers among the responsible members.
+- [ ] Practice reset/recovery and switching to the clearly labeled backup recording if the hardware fails.
+- [ ] Verify the backup corresponds to the submitted version; update only permitted supporting materials in accordance with organizer instructions.
+- [ ] Keep source-version changes after submission subject to organizer instructions rather than silently presenting a different build.
+
+### Task 6.2 — November 29: Run pre-demo checks and present
+
+- [ ] Arrive/join with enough time to set up the fixed camera and verify the supported scene.
+- [ ] Perform a short normal-action and supported-hug smoke check before the presentation slot.
+- [ ] Reset background/state after any camera movement and before beginning the public demonstration.
+- [ ] Present the project and state its supported scope and actual performance accurately.
+- [ ] Demonstrate the live pipeline; clearly distinguish any prerecorded backup from live inference.
+- [ ] Explain remaining delay/artifacts and the difference between plausible reconstruction and recovery of unseen ground truth.
+- [ ] Answer technical and AI-usage questions using the team's actual implementation and evidence.
+- [ ] Record presentation completion and any organizer-requested follow-up without changing the official reference silently.
+
+### Phase 6 exit checklist
+
+- [ ] The final-version presentation, demonstration, and technical Q&A were delivered.
+- [ ] Any unresolved organizer follow-up has a named owner and accurate status.
+- [ ] Required core completion is assessed from evidence, not from elapsed dates or a manually entered percentage.
+
+The supplied schedule places final judging on November 30–December 1 and the winner announcement on December 2. Those are organizer events, not additional implementation requirements.
+
+---
+
+## Conditional Improvements and Stretch Goals — Outside Core Completion
+
+Begin these only after the required core flow and current check-in deliverables are secure. Do not allow them to displace the November 23–27 testing/submission work.
+
+### Optional A — Improve the cache with naturally revealed background
+
+- [ ] Establish a demonstrated need for this enhancement over generated-cache reuse.
+- [ ] Accept newly visible pixels only after they are confidently background across observations.
+- [ ] Exclude all detected people and moving foreground; do not absorb a stationary participant into the cache.
+- [ ] Test foreground contamination, dynamic objects, and illumination changes before accepting updates.
+- [ ] Compare output quality/stability against the baseline and keep the enhancement only if it helps.
+
+### Optional B — Automatic camera-motion detection
+
+- [ ] Detect scene motion using non-target background evidence and evaluate false resets during participant movement.
+- [ ] Invalidate the cache and stale jobs on a reliable camera-motion event.
+- [ ] Keep manual Reset background available and document any motion that remains undetected.
+
+### Optional C — Full video-inpainting comparison
+
+- [ ] Review the exact ProPainter artifacts/terms before using them.
+- [ ] Run only a bounded small-resolution/short-clip experiment that leaves GPU headroom.
+- [ ] Measure full latency and memory rather than equating successful inference with live suitability.
+- [ ] Compare stability/quality against the simpler cached-LaMa result on the same clip.
+- [ ] Adopt only if the evidence and remaining schedule justify the added integration cost; otherwise preserve it as research.
+
+### Optional D — Additional gestures or smoother real-time removal
+
+- [ ] Propose one additional gesture or one specific latency/quality improvement with its own expected behavior and evaluation set.
+- [ ] Confirm it stays within organizer-approved scope and does not degrade the sustained-hug path.
+- [ ] Implement and test it independently, then rerun affected core scenarios.
+- [ ] Update documentation and disclosure only for work actually completed.
+
+---
+
+## PRD Requirement Coverage
+
+Use this mapping to confirm no required behavior disappears between the specification and task execution.
+
+| PRD requirement | Implementation tasks | Verification tasks |
+| --- | --- | --- |
+| FR-01 — Camera and paired previews | 1.3, 2.5 | 4.3, 4.4, 5.1 |
+| FR-02 — Single Defense Mode | 2.3, 2.5, 2.6 | 3.5, 4.1 |
+| FR-03 — Multiple participants | 1.4, 2.1 | 2.7, 4.1 |
+| FR-04 — Sustained-hug confirmation | 2.2, 2.3 | 2.7, 4.1 |
+| FR-05 — Participant identity | 2.1, 2.3 | 2.4, 2.7, 4.1 |
+| FR-06 — Immediate cover | 2.4 | 2.5, 3.6, 5.1 |
+| FR-07 — Reconstruction without empty-scene capture | 1.5, 3.1 | 3.7, 5.1 |
+| FR-08 — Valid cached background reuse | 3.2, 3.3 | 3.4, 3.7, 4.1 |
+| FR-09 — Preserve unrelated live scene | 2.4, 3.3 | 3.7, 4.1 |
+| FR-10 — Sensitivity and reset | 2.5, 3.5 | 4.3, 5.1 |
+| FR-11 — Truthful state/performance | 2.5, 3.3, 3.6 | 4.3, 4.5, 4.6 |
+| FR-12 — Reconstruction failure fallback | 2.6, 3.5 | 3.7, 4.4 |
+| FR-13 — Reject obsolete results | 2.6, 3.1, 3.5 | 3.5, 4.1 |
+| FR-14 — Release after interaction | 2.3, 3.5 | 2.7, 3.7, 5.1 |
+
+## Final Core Completion Checklist
+
+This is a release/outcome summary, not an extra set of implementation tasks to double-count in progress totals.
+
+- [ ] Fixed-camera input and aligned original/filtered views work on the actual demonstration hardware.
+- [ ] Supported sustained hugs are detected using time and multiple cues, with measured negative-case behavior.
+- [ ] The selected pair is tracked and masked; ambiguous identity does not silently transfer the effect to a bystander.
+- [ ] Confirmed interactions receive immediate covering while AI reconstruction runs independently.
+- [ ] Stable AI background replacement is demonstrated without requiring an empty-scene capture.
+- [ ] Validity tracking prevents old foreground pixels from being reused as background when participants move.
+- [ ] Reset, mode-off, release, stale work, camera changes, and model failure have verified behavior.
+- [ ] Controls, readable status, calibrated settings, and truthful performance measurements are complete.
+- [ ] Relevant automated checks, recorded scenarios, continuous operation, and offline startup pass for the supported scope.
+- [ ] Actual architecture, model provenance, results, limits, and human-reviewed AI usage are documented.
+- [ ] All three check-ins, the final audit, and the final ZIP have actual submission evidence.
+- [ ] Final tag/full hash and the submitted demonstration version agree.
+- [ ] Slides, live demo, backup labeling, and technical Q&A are prepared and the November 29 presentation is delivered.
+
+**Initial progress note — November 5, 2026:** Only the three documentation-draft creation items in Task 0.1 are checked. Application functionality, hardware performance, human approvals, remote permissions, and event submissions are not certified by this document.
