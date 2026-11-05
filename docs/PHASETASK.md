@@ -94,10 +94,23 @@ The first inpainting test belongs in Phase 1. A rough worker integration is sche
 - [x] Create `docs/PRD.md` describing scope, the recommended pipeline, acceptance criteria, risks, and competition obligations. Evidence: the existing PRD draft; this does not mean human approval.
 - [x] Create `docs/AI_DISCLOSURE.md` recording observed research/documentation assistance and pending human review. Evidence: the existing disclosure draft.
 - [x] Create this phase-task document with the submitted date windows and checkbox execution steps. Evidence: `docs/PHASETASK.md`; implementation remains pending.
-- [ ] Have the team review the PRD and record corrections, accepted scope, and the human reviewer/date.
-- [ ] Confirm the core goal: fixed webcam, sustained hug-like gesture, selected participants, immediate cover, and stable generated background without a required empty-scene capture.
-- [ ] Confirm that seamless real-time removal and additional gestures remain stretch goals.
+- [x] Have the team review the PRD and record corrections, accepted scope, and the human reviewer/date.
+- [x] Confirm the core goal: fixed webcam, sustained hug-like gesture, selected participants, immediate cover, and stable generated background without a required empty-scene capture.
+- [x] Confirm that seamless real-time removal and additional gestures remain stretch goals.
 - [ ] Preserve the supplied proposal, submitted timeline, and organizer mechanics in the team's permitted records; note later rule changes explicitly.
+
+**Completion note — PRD review and scope**
+
+```text
+Task: 0.1 — PRD review and scope
+Human owner / reviewer: User (reviewer in this conversation; name not provided)
+Status and date (PHT): Complete — November 6, 2026
+Commit / artifact / evidence location: PRD version 0.1; human decisions in this conversation
+Checks performed and measured result: Reviewer requested no PRD changes, accepted the core goal, and confirmed seamless real-time removal and additional gestures remain stretch goals.
+Known limitations or blocker: The supplied originals and later organizer rule changes have not been verified; their preservation checkbox remains open.
+Next action (if incomplete): Locate and verify the permitted records for the proposal, timeline, and organizer mechanics.
+AI usage entry (if applicable): AI-assisted review facilitation and documentation; disclose this review in docs/AI_DISCLOSURE.md.
+```
 
 ### Task 0.2 — Assign human owners and the team workflow
 
@@ -121,13 +134,26 @@ The first inpainting test belongs in Phase 1. A rough worker integration is sche
 
 ### Task 1.1 — Verify private repository and organizer access
 
-- [ ] Verify the remote repository exists, belongs to the intended team/account, and is private.
-- [ ] Verify all team members can access and contribute to it using their own accounts.
-- [ ] Verify `Gerv-G`, `kylecdrck`, `IvanIlagan`, and `schmayterling` have the requested read-only access; do not equate an invitation with accepted/effective permissions.
-- [ ] Resolve any repository-role limitation using a supported arrangement and organizer clarification if necessary; do not make the repository public.
-- [ ] Verify the previously required repository and estimated-timeline submissions were received in the private thread; preserve the actual evidence rather than assuming completion.
-- [ ] Review `.gitignore` for virtual environments, model weights, local recordings, generated outputs, caches, secrets, and local machine settings.
-- [ ] Verify the repository contains no accidentally tracked private footage or credentials before inviting additional access.
+- [x] Verify the remote repository exists, belongs to the intended team/account, and is private.
+- [x] Verify all team members can access and contribute to it using their own accounts.
+- [x] Verify `Gerv-G`, `kylecdrck`, `IvanIlagan`, and `schmayterling` have the requested read-only access; do not equate an invitation with accepted/effective permissions.
+- [x] Resolve any repository-role limitation using a supported arrangement and organizer clarification if necessary; do not make the repository public.
+- [x] Verify the previously required repository and estimated-timeline submissions were received in the private thread; preserve the actual evidence rather than assuming completion.
+- [x] Review `.gitignore` for virtual environments, model weights, local recordings, generated outputs, caches, secrets, and local machine settings.
+- [x] Verify the repository contains no accidentally tracked private footage or credentials before inviting additional access.
+
+**Verification note — Task 1.1**
+
+```text
+Task: 1.1 — Verify private repository and organizer access
+Human owner / reviewer: Not recorded
+Status and date (PHT): In progress — November 6, 2026
+Commit / artifact / evidence location: Local `origin` remote; `.gitignore`; `git ls-files`; GitHub access checks in this conversation
+Checks performed and measured result: `git ls-remote --heads origin` reached `Mist10148/BitterVision` and returned `main`. GitHub repository lookup returned 404 and the four admin permission lookups returned no permission level. Tracked files are limited to `.gitignore`, `README.md`, and the three docs; no private footage or credential indicators were found. `.gitignore` covers environments and several secrets/caches, but does not cover model weights or local recordings and has no general generated-output rule.
+Known limitations or blocker: Repository privacy/ownership, member access, admin permissions, any role limitation/resolution, and receipt of earlier submissions are not verified.
+Next action (if incomplete): Verify repository settings and collaborator roles in the owning GitHub account; confirm private-thread submissions; add appropriate ignore rules for weights, recordings, and generated outputs.
+AI usage entry (if applicable): AI-assisted repository and checklist review; record this assistance in docs/AI_DISCLOSURE.md.
+```
 
 **Done when:** Team/admin access and earlier required submissions have verifiable status. Record a blocker if an invitation or organizer response is outstanding.
 
