@@ -153,6 +153,11 @@ activemq-data/
 .env
 .envrc
 .venv
+.venv-repro/
+.models/
+captures/
+recordings/
+outputs/
 env/
 venv/
 ENV/

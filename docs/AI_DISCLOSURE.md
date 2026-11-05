@@ -17,7 +17,7 @@ The team must disclose meaningful assistance honestly, including generated docum
 
 ## 2. Assistance observed so far
 
-The following record covers the visible BitterVision planning conversation and the documentation task that created this file. It does not account for unknown work in other chats, tools, or team members' environments.
+The following record covers the visible BitterVision planning and environment-setup work. It does not account for unknown work in other chats, tools, or team members' environments.
 
 | ID | Date (PHT) | Tool | Request and assistance | Result | Verification/review status |
 | --- | --- | --- | --- | --- | --- |
@@ -25,8 +25,9 @@ The following record covers the visible BitterVision planning conversation and t
 | AI-002 | November 5, 2026 | OpenAI Codex assistant using web search and Context7 documentation tools | Researched a feasible fixed-camera implementation for the stated RTX 4050 6 GB laptop. Consulted MediaPipe, LaMa, ProPainter, Ultralytics, and GitHub documentation. Read the mechanics and inspected the initial local repository. | Recommendations for pose/masks, temporal gesture rules, participant association, immediate covering, cached inpainting, testing, and competition preparation. | Sources consulted; no installation, inference, hardware benchmark, camera test, or license clearance performed. |
 | AI-003 | November 5, 2026 | OpenAI Codex assistant | At the user's request, drafted the PRD and this AI disclosure from the supplied materials and prior research; added README links. | `docs/PRD.md`, `docs/AI_DISCLOSURE.md`, and documentation links in `README.md`. | AI-authored draft. Repository/document checks do not constitute human approval or hardware validation. Team review pending. |
 | AI-004 | November 5, 2026 | OpenAI Codex assistant | At the user's request, inspected examples of their earlier phase-task format and converted the BitterVision PRD/submitted timeline into detailed phased checkboxes, validation steps, check-in tasks, and submission/demo steps. | `docs/PHASETASK.md`, README navigation, and this disclosure entry. | Planning/documentation assistance only. Future implementation, benchmarks, human reviews, permissions, and submissions remain unverified. |
+| AI-005 | November 6, 2026 | OpenAI Codex assistant | Implemented the approved Task 1.2 setup plan: created an isolated Python environment, installed and checked computer-vision and CUDA packages, downloaded and initialized the official Pose Landmarker Lite model, probed available cameras, and documented the reproducible setup and unresolved LaMa imports. | `scripts/check_environment.py`, pinned dependency files, README setup steps, Task 1.2 evidence, and this disclosure entry; local environments and model/source assets remain ignored. | Synthetic image/array, real camera-frame, pose-model initialization, CUDA computation, and package-consistency checks passed on the confirmed demo laptop. Fresh-environment reproduction passed. LaMa import remained unresolved at `albumentations`; no inpainting inference or human review was performed. |
 
-No autonomous sub-agents were used in these recorded tasks. No application logic, model training, model inference, or automated development of a complete application was performed in them. The files produced here are documentation, not evidence that the proposed system works.
+No autonomous sub-agents were used in these recorded tasks. No application logic, model training, inpainting inference, or automated development of a complete application was performed. The environment checks do not validate the proposed live application.
 
 The exact underlying model/version is not independently recorded in this log. The tool was OpenAI Codex; do not add a more specific model attribution unless it can be verified.
 
@@ -34,7 +35,7 @@ The exact underlying model/version is not independently recorded in this log. Th
 
 The team should review and update the following before submitting it:
 
-> We used OpenAI Codex to help review our proposal and development schedule, research candidate computer-vision and inpainting tools, and draft our product requirements and AI-use documentation. The assistant consulted technical sources and proposed a fixed-camera pipeline with temporal hug detection, immediate visual covering, and cached AI background reconstruction. These recommendations have not yet been validated on our RTX 4050 laptop. At this documented stage, the assistance produced research and documentation rather than application implementation. Human review, final model selection, calibration, and implementation testing remain pending. We will update this record as development proceeds.
+> We used OpenAI Codex to help review our proposal and development schedule, research candidate computer-vision and inpainting tools, draft project documents, and prepare Task 1.2 environment checks and setup instructions. On our confirmed Acer Nitro RTX 4050 laptop, the assistant verified synthetic OpenCV/NumPy operations, webcam frame reads, MediaPipe Pose Landmarker Lite initialization, and a small CUDA tensor computation. The original LaMa inference entry point did not import because `albumentations` was not installed; no checkpoint inference was run. The team still needs to review the changes, reproduce the setup independently, and continue LaMa compatibility work under Task 1.5.
 
 Only retain statements that still match reality at submission time. Add later AI coding, debugging, design, test-generation, or presentation assistance rather than reusing this paragraph unchanged.
 
@@ -65,7 +66,7 @@ These are different disclosures:
 - **Development assistance:** AI tools used to research, write, review, debug, test, or document the project. Record them in this log.
 - **Runtime AI:** pretrained models executed by BitterVision to estimate poses, create masks, and reconstruct pixels. Describe them in the technical documentation and model inventory.
 
-MediaPipe Pose Landmarker and LaMa are currently proposed runtime components, not installed or tested selections. If the team uses YOLO, ProPainter, another model, a cloud API, or a different inference wrapper, update both the PRD and inventory with the actual choice.
+MediaPipe 1.2.2 and the official Pose Landmarker Lite asset were installed and initialized on the demo laptop for Task 1.2; this does not validate multi-person performance. The upstream LaMa inference source was checked for imports but remains unresolved because `albumentations` is missing from the current environment. No inpainting checkpoint was downloaded or run. If the team selects a different integration, update both the PRD and inventory with the actual choice.
 
 For each selected runtime model, record name/variant, source, checkpoint checksum, license reference, package versions, purpose, execution location, and measured limitations. Do not imply the team trained a pretrained model.
 
@@ -97,6 +98,7 @@ Keep records concise and link to real commits, reports, or consented recordings 
 | --- | --- | --- | --- | --- |
 | PRD version 0.1 | Pending | Pending | Not yet approved | Pending |
 | Phase-task execution plan | Pending | Pending | Timeline-aligned planning draft; implementation tasks not completed | Pending |
+| Task 1.2 environment setup and evidence | Pending | Pending | Local synthetic, camera, pose, CUDA, dependency, and fresh-environment checks recorded; teammate reproduction and human review remain pending | `docs/PHASETASK.md`, `README.md` |
 | MediaPipe/LaMa baseline selection | Pending | Pending | Feasibility tests required | Pending |
 | Hardware performance targets | Pending | Pending | Unmeasured proposed targets | Pending |
 | This disclosure and completeness across the team | Pending | Pending | Team members must add other usage | Pending |

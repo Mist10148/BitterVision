@@ -159,17 +159,57 @@ AI usage entry (if applicable): AI-assisted repository and checklist review; rec
 
 ### Task 1.2 — Establish the actual development environment
 
-- [ ] Record laptop OS, CPU, RAM, GPU model, available VRAM, driver version, webcam model, and available camera resolutions.
-- [ ] Choose a Python version supported by the intended MediaPipe and PyTorch/inpainting packages; prove the installation rather than selecting a version from memory.
-- [ ] Create an isolated project environment and document activation for the team's operating system.
+- [x] Record laptop OS, CPU, RAM, GPU model, available VRAM, driver version, webcam model, and available camera resolutions.
+- [x] Choose a Python version supported by the intended MediaPipe and PyTorch/inpainting packages; prove the installation rather than selecting a version from memory.
+- [x] Create an isolated project environment and document activation for the team's operating system.
 - [ ] Install the minimal initial dependencies: OpenCV, NumPy, MediaPipe, the chosen PyTorch build, and only the required inpainting integration dependencies.
-- [ ] Verify camera/image imports, a simple array operation, pose model loading, and GPU visibility independently so failures are localized.
-- [ ] Verify an actual small GPU computation succeeds; record the runtime/device used rather than relying only on a reported CUDA flag.
-- [ ] Resolve dependency conflicts before pinning the successfully tested versions.
+- [x] Verify camera/image imports, a simple array operation, pose model loading, and GPU visibility independently so failures are localized.
+- [x] Verify an actual small GPU computation succeeds; record the runtime/device used rather than relying only on a reported CUDA flag.
+- [x] Resolve dependency conflicts before pinning the successfully tested versions.
 - [ ] Add the tested environment setup to the README with one clear local run procedure as soon as the preview exists.
 - [ ] Have another team member reproduce the available environment steps and record machine-specific differences.
 
 **Done when:** A reproducible environment can run the selected basic operations on the laptop; unresolved model compatibility is explicitly recorded for Task 1.5.
+
+**Verification note — Task 1.2 (local setup; independent teammate review pending)**
+
+```text
+Task: 1.2 — Establish the actual development environment
+Human owner / reviewer: Not recorded / pending; no human review is claimed
+Status and date (PHT): In progress — November 6, 2026; 6 of 9 original checkboxes complete
+Commit / artifact / evidence location: README.md; requirements.txt; requirements-torch.txt; scripts/check_environment.py; ignored .venv, .venv-repro, and .models; this note
+Checks performed and measured result: See the labeled verification record below. Local setup and fresh-environment reproduction are distinct; no independent teammate reproduction has occurred.
+Known limitations or blocker: The upstream LaMa import reaches a legacy dependency (`albumentations`) that was not installed; no inpainting integration is initialized and no checkpoint inference was attempted. Camera indices are not mapped to the Windows camera display names, and only three common requested sizes were tested. No camera-preview entry point exists.
+Next action (if incomplete): Under Task 1.5, test a bounded LaMa inference-only adapter/import in an isolated environment using the same single OpenCV provider; identify camera index-to-device mapping and enumerate additional advertised modes if needed; Task 1.3 owns preview launch instructions; ask a teammate to run the README commands and return actual result, PHT date, machine differences, and any failing command.
+AI usage entry (if applicable): AI-005 in docs/AI_DISCLOSURE.md.
+```
+
+**Hardware snapshot — PASSED, actual demo laptop**
+
+Measured November 6, 2026 at 02:16 PHT using PowerShell `Get-CimInstance` queries and `nvidia-smi --query-gpu=name,driver_version,memory.total,memory.used,memory.free --format=csv,noheader`. OS: Windows 11 Home Single Language, version 10.0.26200, build 26200, 64-bit. Laptop: Acer Nitro ANV15-51. CPU: 13th Gen Intel Core i5-13420H, 8 cores / 12 logical processors. Installed RAM: 32 GB (WMI reported 34,049,220,608 bytes). GPU: NVIDIA GeForce RTX 4050 Laptop GPU; driver 610.62; dedicated VRAM total 6,141 MiB, used 1,556 MiB, free 4,365 MiB at measurement time. Windows lists `USB_Camera` and `ACER HD User Facing` as camera devices. OpenCV DirectShow camera indices 0 and 1 returned frames. Tested actual frame sizes: index 0 — 640×480, 1280×720, 1920×1080; index 1 — 640×480 and 1280×720. Requesting 1920×1080 from index 1 returned 1280×720. Advertised device modes were not enumerated; these are tested modes only, limited to three common size requests. The Windows display names are not mapped to OpenCV indices.
+
+**Environment and asset — PASSED, actual demo laptop**
+
+- Python: 3.12.10, 64-bit, executable `C:\Users\roman\Desktop\Vscode Projects\BitterVision\.venv\Scripts\python.exe`; base install is Python 3.12.10 at `C:\Users\roman\AppData\Local\Programs\Python\Python312\python.exe`.
+- Packages that passed the basic operations: `mediapipe==1.2.2`, `numpy==2.5.4`, `opencv-contrib-python==5.0.0.93`, `torch==2.12.1+cu132`, and `torchvision==0.27.1+cu132`. PyTorch came from `https://download.pytorch.org/whl/cu132`; other pinned packages are in the two requirements files. Only `opencv-contrib-python` provides `cv2` in the basic environment.
+- Pose asset: official Pose Landmarker Lite, float16, version 1, downloaded from `https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task`; local SHA-256 `59929E1D1EE95287735DDD833B19CF4AC46D29BC7AFDDBBF6753C459690D574A`. The asset and source checkout are under ignored `.models/`.
+- PowerShell activation: `& .\.venv\Scripts\Activate.ps1`. Direct-interpreter setup and verification commands are documented in README.md and do not require activation.
+
+**Verification record — commands run independently with the environment interpreter**
+
+- **PASSED — synthetic OpenCV image operation:** `& '.venv\Scripts\python.exe' scripts\check_environment.py opencv` → `PASSED OpenCV 5.0.0: synthetic grayscale image (3, 4)`.
+- **PASSED — synthetic NumPy operation:** `& '.venv\Scripts\python.exe' scripts\check_environment.py numpy` → `PASSED NumPy 2.5.4: dot product=112`.
+- **PASSED — actual camera frames:** `& '.venv\Scripts\python.exe' scripts\check_environment.py camera --index 0` and `& '.venv\Scripts\python.exe' scripts\check_environment.py camera --index 1`; DirectShow returned the actual sizes listed above. No frame was saved; capture was released after the size probes. Advertised mode enumeration was not available; probes were limited to 640×480, 1280×720, and 1920×1080.
+- **PASSED — real pose model initialization:** `& '.venv\Scripts\python.exe' scripts\check_environment.py pose` → `PASSED MediaPipe 1.2.2: PoseLandmarker created from pose_landmarker_lite.task`; the landmarker was closed. MediaPipe emitted non-fatal CPU/XNNPACK and feedback-manager messages.
+- **PASSED — real CUDA computation:** `& '.venv\Scripts\python.exe' scripts\check_environment.py gpu` → `PyTorch 2.12.1+cu132; CUDA runtime=13.2; available=True`; `PASSED CUDA device=NVIDIA GeForce RTX 4050 Laptop GPU tensor=cuda:0 result=36` after synchronization and numeric assertion.
+- **FAILED — upstream LaMa import check:** `& '.venv\Scripts\python.exe' scripts\check_environment.py lama` → `FAILED LaMa imports: ModuleNotFoundError: No module named 'albumentations'`. The inspected upstream source is `advimman/lama` at commit `786f5936b27fb3dacd2b1ad799e4de968ea697e7`; its legacy requirements also include a separate `opencv-python` provider, so they were not installed wholesale beside MediaPipe's `opencv-contrib-python`. Tried current dependencies including `hydra-core==1.3.8`, `pytorch-lightning==2.6.6`, `scikit-learn==1.9.1`, and `scikit-image==0.26.0`; no checkpoint was downloaded and no inpainting ran. This integration is unresolved and remains open for Task 1.5.
+- **PASSED — dependency consistency:** `& '.venv\Scripts\python.exe' -m pip check` → `No broken requirements found.` The working base versions above were pinned after their operation checks; the fresh-environment results are recorded separately below.
+- **COULD-NOT-RUN — camera preview launch:** no preview entry point exists; Task 1.3 owns that work. The environment-check command is the current verification procedure.
+- **COULD-NOT-RUN — independent teammate reproduction:** no teammate was available in this session. Handoff: ask a teammate to follow README.md from a clean checkout and report the command results, date in PHT, machine differences, and failures.
+
+**Fresh-environment reproduction — PASSED, same operator and laptop**
+
+Created ignored `.venv-repro` without overwriting `.venv`, using README commands and the same official CUDA 13.2 wheel source and pins. `& '.venv-repro\Scripts\python.exe' -m pip check` → `No broken requirements found.` Independent checks passed: `opencv` → `PASSED OpenCV 5.0.0: synthetic grayscale image (3, 4)`; `numpy` → `PASSED NumPy 2.5.4: dot product=112`; `pose` → `PASSED MediaPipe 1.2.2: PoseLandmarker created from pose_landmarker_lite.task`; `gpu` → `PyTorch 2.12.1+cu132; CUDA runtime=13.2; available=True` and `PASSED CUDA device=NVIDIA GeForce RTX 4050 Laptop GPU tensor=cuda:0 result=36`. This is local reproducibility evidence, not independent teammate reproduction.
 
 ### Task 1.3 — Build the fixed-camera preview
 
