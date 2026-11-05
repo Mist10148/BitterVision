@@ -68,16 +68,30 @@ py -3.12 -m venv .venv-repro
 
 The same ignored model asset can be used by both environments.
 
-### Camera check
+### Camera check and raw preview
 
-The environment check reads frames without displaying or saving them, then releases the camera. Try each OpenCV index for the camera you intend to use:
+The environment check reads frames without displaying or saving them, then releases the camera. Try each OpenCV index and use its live preview to identify the intended webcam; Windows device names are not mapped to OpenCV indices:
 
 ```powershell
 & .\.venv\Scripts\python.exe scripts\check_environment.py camera --index 0
 & .\.venv\Scripts\python.exe scripts\check_environment.py camera --index 1
 ```
 
-It tests requested sizes 640×480, 1280×720, and 1920×1080 and prints the actual frame dimensions returned. These are tested modes, not a full list of every mode advertised by the camera. No camera-preview application entry point exists yet; its launch instructions belong to Task 1.3.
+The probe tests requested sizes 640×480, 1280×720, and 1920×1080 and prints the actual frame dimensions returned. These are tested modes, not a full list of every mode advertised by the camera.
+
+Launch the raw preview for camera index 0 from the repository root:
+
+```powershell
+& .\.venv\Scripts\python.exe scripts\preview.py --index 0
+```
+
+Index 0 opened with DirectShow during the November 6, 2026 local check, and the preview returned 640×480 frames at its default size. This identifies a working index, not its Windows device name. If the live view shows the other camera, quit and relaunch with `--index 1`.
+
+The preview opens only the requested index, trying DirectShow before Media Foundation, and displays the actual source-sized frame without mirroring. It draws diagnostics on a display copy, leaving the source pixels unchanged for later coordinate mapping. The overlay shows a sequence number, actual width × height, and `APP READ` time. That time is measured with Python's monotonic `perf_counter_ns()` immediately after each camera read returns and is displayed as seconds since the preview started. Camera or driver buffering can delay delivery before that read returns; the time is not sensor exposure time, dropped-sensor-frame evidence, or end-to-end latency. The console summary reports successful reads, the last frame size, elapsed monotonic time from preview start to the last successful read, and the resulting observed preview-loop FPS.
+
+For a short two-person baseline interval, note the displayed sequence number and `APP READ` time at the start and end. Count successful reads as `end sequence - start sequence`, and divide by the time difference for the interval FPS; also note any visible stalls or read failures. This keeps the frame-count and interval boundaries consistent without saving footage.
+
+Press **q**, close the preview window, or press **Ctrl+C** in the launching console to exit. The capture is released and the window is closed; no frames are recorded or uploaded. Open/read/display errors include the index and a recovery hint. If OpenCV cannot open the camera, it may not distinguish an unavailable index, another app holding the camera, or Windows camera permission. Check the index with the probe above, close other camera apps, allow desktop-app camera access in Windows Settings, and retry. A backend may open while busy but then fail to deliver a frame; the preview reports that read failure too.
 
 ### LaMa integration status
 

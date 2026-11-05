@@ -166,12 +166,12 @@ AI usage entry (if applicable): AI-assisted repository and checklist review; rec
 - [x] Verify camera/image imports, a simple array operation, pose model loading, and GPU visibility independently so failures are localized.
 - [x] Verify an actual small GPU computation succeeds; record the runtime/device used rather than relying only on a reported CUDA flag.
 - [x] Resolve dependency conflicts before pinning the successfully tested versions.
-- [ ] Add the tested environment setup to the README with one clear local run procedure as soon as the preview exists.
+- [x] Add the tested environment setup to the README with one clear local run procedure as soon as the preview exists.
 - [ ] Have another team member reproduce the available environment steps and record machine-specific differences.
 
 **Done when:** A reproducible environment can run the selected basic operations on the laptop; unresolved model compatibility is explicitly recorded for Task 1.5.
 
-**Verification note — Task 1.2 (local setup; independent teammate review pending)**
+**Historical verification note — Task 1.2 (local setup state at the time; independent teammate review pending)**
 
 ```text
 Task: 1.2 — Establish the actual development environment
@@ -183,6 +183,8 @@ Known limitations or blocker: The upstream LaMa import reaches a legacy dependen
 Next action (if incomplete): Under Task 1.5, test a bounded LaMa inference-only adapter/import in an isolated environment using the same single OpenCV provider; identify camera index-to-device mapping and enumerate additional advertised modes if needed; Task 1.3 owns preview launch instructions; ask a teammate to run the README commands and return actual result, PHT date, machine differences, and any failing command.
 AI usage entry (if applicable): AI-005 in docs/AI_DISCLOSURE.md.
 ```
+
+**Checklist update — November 6, 2026 (PHT):** The README preview launch procedure was tested and the linked checkbox above is now complete. The earlier Task 1.2 verification note records the state before Task 1.3 and remains historical evidence.
 
 **Hardware snapshot — PASSED, actual demo laptop**
 
@@ -213,17 +215,41 @@ Created ignored `.venv-repro` without overwriting `.venv`, using README commands
 
 ### Task 1.3 — Build the fixed-camera preview
 
-- [ ] Implement a small entry point that opens the selected webcam and reads actual frames.
-- [ ] Handle camera-not-found, camera-busy, and frame-read failure with a readable error and clean shutdown.
-- [ ] Display the raw preview with frame size, a monotonic capture/read timestamp, and frame sequence numbers available for debugging.
-- [ ] Distinguish application read time from true sensor exposure time when reporting timestamps; note any camera-buffer timing limitation.
-- [ ] Implement exit behavior that releases the camera and closes windows so the application can restart immediately.
-- [ ] Establish one consistent mirroring convention; retain the source-coordinate mapping for later masks/landmarks.
+- [x] Implement a small entry point that opens the selected webcam and reads actual frames.
+- [x] Handle camera-not-found, camera-busy, and frame-read failure with a readable error and clean shutdown.
+- [x] Display the raw preview with frame size, a monotonic capture/read timestamp, and frame sequence numbers available for debugging.
+- [x] Distinguish application read time from true sensor exposure time when reporting timestamps; note any camera-buffer timing limitation.
+- [x] Implement exit behavior that releases the camera and closes windows so the application can restart immediately.
+- [x] Establish one consistent mirroring convention; retain the source-coordinate mapping for later masks/landmarks.
 - [ ] Secure the webcam, choose the initial full-body framing, and record the demonstrated participant distance and camera angle.
 - [ ] Test stable exposure/focus settings where supported; document any automatic camera behavior that cannot be controlled.
 - [ ] Measure raw capture/preview behavior briefly with two people moving in view and save the baseline settings.
 
 **Done when:** Two participants are visible in a restartable camera preview with known framing and clear failure behavior.
+
+**Verification note — Task 1.3 (software checks passed; physical baseline pending)**
+
+```text
+Task: 1.3 — Build the fixed-camera preview
+Human owner / reviewer: Not recorded; no human review or participant observation is claimed
+Status and date (PHT): In progress — November 6, 2026; 6 of 9 checklist items complete
+Commit / artifact / evidence location: scripts/preview.py; tests/test_preview.py; README.md; this note; docs/AI_DISCLOSURE.md
+Checks performed and measured result:
+- PASSED — OpenCV operation: `& .\.venv\Scripts\python.exe scripts\check_environment.py opencv` → `PASSED OpenCV 5.0.0: synthetic grayscale image (3, 4)`.
+- PASSED — camera probe before preview: `& .\.venv\Scripts\python.exe scripts\check_environment.py camera --index 0` → DirectShow; actual modes 640×480, 1280×720, and 1920×1080.
+- PASSED — live preview: `& .\.venv\Scripts\python.exe scripts\preview.py --index 0` opened DirectShow and returned 640×480 frames. Three single-session samples counted 112 reads/11.445 seconds/9.79 FPS, 144 reads/14.645 seconds/9.83 FPS, and 335 reads/11.173 seconds/29.98 FPS. These results varied and are not a two-person baseline.
+- PASSED — camera release and restart: after Ctrl+C the preview handler printed its release summary, and the same command reopened index 0 immediately.
+- COULD-NOT-RUN — confirm the process exit status for Ctrl+C in an ordinary PowerShell console. The PTY session wrapper reported exit code 1 although the handler completed cleanup and the deterministic KeyboardInterrupt check returns 0; the wrapper status could not be distinguished from the Python exit status here.
+- PASSED — deterministic checks: `& .\.venv\Scripts\python.exe -m unittest discover -s tests -v` → 5 tests passed, covering empty-frame failure/status/resource cleanup, `q`, window-close and KeyboardInterrupt cleanup, and an asymmetric synthetic marker retaining its source coordinates.
+- PASSED — unavailable index: `& .\.venv\Scripts\python.exe scripts\preview.py --index 99` → exit 1 with the index and recovery guidance; DirectShow and Media Foundation both failed to open it.
+- PASSED — contention attempt: while a DirectShow client held index 0, the preview's DirectShow open failed, Media Foundation opened but its first read failed (`-1072875772`), and the preview returned failure with readable recovery guidance. The existing probe, run as a second client, also received no frames.
+- PASSED — exposure/focus property round-trip without changing values: DirectShow reported auto exposure `-1.0` and accepted setting the same value; exposure `-6.0` accepted the same-value set; autofocus and focus each reported `-1.0` and rejected the same-value set. This does not verify visual stability.
+- PASSED — diff validation: `git diff --check` → exit 0 with no whitespace errors.
+- COULD-NOT-RUN — selecting the intended Windows camera name from live view, manually pressing `q` or closing the live window, full-body framing, two-person movement, stable exposure/focus observation, and attributed physical baseline. The desktop control helper could not activate the preview window; no second participant or framing observer was available. No camera settings were changed from their read values.
+Known limitations or blocker: Windows names `USB_Camera` and `ACER HD User Facing` remain unmapped to indices. Camera 0's live default size was 640×480. Single-session loop results varied from 9.79 to 29.98 FPS; there is no two-person measurement, movement/stall observation, lighting record, mount position, participant distance, or angle. The Ctrl+C cleanup and immediate reopen worked, but the PTY wrapper reported exit code 1. Exposure/focus visual behavior remains unverified.
+Next action (if incomplete): Have an operator identify the intended camera from the live index-0 or index-1 view, secure it, and place two willing participants in full-body view. Return the confirmed index/device identity, backend, actual resolution, mount position, approximate distance, angle, lighting, whether both remain visible while moving, supported/automatic exposure and focus behavior, and a brief run's elapsed time, successful-read count, observed FPS, stalls, or read failures. Launch with `& .\.venv\Scripts\python.exe scripts\preview.py --index 0` or substitute the confirmed index.
+AI usage entry (if applicable): AI-006 in docs/AI_DISCLOSURE.md.
+```
 
 ### Task 1.4 — Test multi-person poses and initial segmentation masks
 
