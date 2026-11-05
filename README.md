@@ -93,6 +93,34 @@ For a short two-person baseline interval, note the displayed sequence number and
 
 Press **q**, close the preview window, or press **Ctrl+C** in the launching console to exit. The capture is released and the window is closed; no frames are recorded or uploaded. Open/read/display errors include the index and a recovery hint. If OpenCV cannot open the camera, it may not distinguish an unavailable index, another app holding the camera, or Windows camera permission. Check the index with the probe above, close other camera apps, allow desktop-app camera access in Windows Settings, and retry. A backend may open while busy but then fail to deliver a frame; the preview reports that read failure too.
 
+### Pose and mask diagnostic (Task 1.4)
+
+Launch the opt-in diagnostic with the same camera index used for the raw preview:
+
+```powershell
+& .\.venv\Scripts\python.exe scripts\pose_diagnostic.py --index 0 --model lite
+```
+
+It reuses the raw preview's DirectShow-then-Media-Foundation camera opening behavior. It runs MediaPipe Tasks Pose Landmarker 1.2.2 on CPU in VIDEO mode with `num_poses=3`, segmentation masks enabled, and detection, presence, and tracking confidence values of 0.5. The default asset is the official Pose Landmarker Lite float16 v1 bundle at [Google's model URL](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task). Its SHA-256 is `59929E1D1EE95287735DDD833B19CF4AC46D29BC7AFDDBBF6753C459690D574A`. The linked [BlazePose GHUM model card](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20BlazePose%20GHUM%203D.pdf) lists Apache-2.0 terms and says multiple people are out of scope. The MediaPipe SDK has its own [Apache-2.0 license](https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE). These are separate references; three-pose capacity is measured empirically and is not a guarantee of multi-person performance.
+
+The 2×2 window shows the unmirrored source frame with pose landmarks, then up to three per-result-slot mask overlays on copies of that same frame. The overlay uses mask probabilities as a heatmap whose opacity follows probability; no binary threshold or mask cleanup is applied. The header reports the actual pose/mask counts, source dimensions, frame sequence, application read time, timing warm-up, and active interval. Slots and colors are frame-local labels, not persistent identities. Empty, missing, mismatched, invalid, or differently sized masks show a cleared placeholder instead of a stale or unaligned overlay. If the composed window exceeds 1200×760, it is uniformly downscaled for display after all source-aligned drawing; inference and overlay coordinates remain at source size.
+
+Landmarks with visibility below 0.5 are drawn red and labeled with their MediaPipe landmark index; this is a review cue and does not filter poses or masks. The index order is: nose; left eye inner/eye/outer; right eye inner/eye/outer; left/right ear; left/right mouth corner; left/right shoulder; left/right elbow; left/right wrist; left/right pinky, index knuckle, and thumb knuckle; left/right hip; left/right knee; left/right ankle; left/right heel; left/right foot index.
+
+Press **1** for apart, **2** approaching, **3** hugging, **4** separating, **5** crossing, or **6** bystander visible. Scenarios 1–5 expect two people; scenario 6 expects three. Press **0** to close the active interval; choosing a different scenario closes the current interval and starts the next on the following frame. The console reports the frame/read-time range, pose and mask count distributions, frames matching the expected pose count, and inference and complete diagnostic-loop timing distributions separately. The first 30 frames are marked as warm-up and excluded from timing summaries. Loop time includes the camera read and display iteration; neither clock measures sensor exposure or camera-buffer latency. Press **q**, close the window, or press **Ctrl+C** to exit and release the model and camera.
+
+Still capture is off by default and the diagnostic never records video. Obtain consent from every visible person, including a bystander, before starting with `--save-stills` or pressing **s**. That key saves only the currently annotated diagnostic still under the Git-ignored `captures/task14/` directory. Keep those stills private and do not upload or commit them. Without consented stills, record findings by frame number and application read time in [the Task 1.4 test report](docs/TEST_REPORT.md).
+
+Compare Full only if Lite visibly misses an expected person in at least three frames covering 10% or more of a marked hug interval, or the same mask spill onto a visible bystander is annotated in at least three frames. If that trigger occurs, obtain the official Full float16 v1 bundle from [Google](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task), verify and record its SHA-256 and model-card terms, then run:
+
+```powershell
+Invoke-WebRequest -Uri 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task' -OutFile '.models\pose_landmarker_full.task'
+Get-FileHash '.models\pose_landmarker_full.task' -Algorithm SHA256
+& .\.venv\Scripts\python.exe scripts\pose_diagnostic.py --index 0 --model full
+```
+
+Use the same camera framing and scene, and record any difference if the exact same consented input is unavailable. A Full-model run has not yet been performed.
+
 ### LaMa integration status
 
 Task 1.2 checks only whether the chosen inference integration can be initialized/imported. The upstream import check currently **fails** with `ModuleNotFoundError: No module named 'albumentations'`. The upstream requirements also install `opencv-python`, which provides the same `cv2` module as MediaPipe's `opencv-contrib-python`; do not install both into this environment. No checkpoint inference, timing, or image-quality evaluation has been run. These experiments belong to Task 1.5. To repeat the import probe from a checkout with network access:

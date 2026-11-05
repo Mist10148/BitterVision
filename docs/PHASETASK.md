@@ -253,18 +253,39 @@ AI usage entry (if applicable): AI-006 in docs/AI_DISCLOSURE.md.
 
 ### Task 1.4 — Test multi-person poses and initial segmentation masks
 
-- [ ] Download an official MediaPipe Pose Landmarker candidate and record its source, variant, checksum, and applicable terms.
-- [ ] Use the Tasks API, explicitly configure multiple poses, and enable optional segmentation masks.
+- [x] Download an official MediaPipe Pose Landmarker candidate and record its source, variant, checksum, and applicable terms.
+- [x] Use the Tasks API, explicitly configure multiple poses, and enable optional segmentation masks.
 - [ ] Begin with capacity for the pair plus a bystander, then measure whether the configuration is adequate for the actual scene.
-- [ ] Convert camera color order correctly and visualize landmarks on the corresponding source frame.
-- [ ] Display each available person mask separately to inspect which visible body pixels it covers.
-- [ ] Verify resizing, letterboxing if used, and mirroring do not shift landmarks/masks relative to the preview.
+- [x] Convert camera color order correctly and visualize landmarks on the corresponding source frame.
+- [x] Display each available person mask separately to inspect which visible body pixels it covers.
+- [x] Verify resizing, letterboxing if used, and mirroring do not shift landmarks/masks relative to the preview.
 - [ ] Test two people standing apart, approaching, hugging, separating, and briefly crossing.
 - [ ] Record missing people, hidden joints, mask leakage, result-order changes, and frame time during the hug itself.
 - [ ] Compare another official model size only if the first candidate fails materially; record the quality/speed tradeoff.
-- [ ] Keep the result-array index out of any persistent identity assumption; record that association must be implemented in Phase 2.
+- [x] Keep the result-array index out of any persistent identity assumption; record that association must be implemented in Phase 2.
 
 **Done when:** Annotated evidence shows what the baseline can and cannot observe during supported interactions. A model loading successfully is not enough.
+
+**Verification note — Task 1.4 (software diagnostic passed; staged interaction trial pending)**
+
+```text
+Task: 1.4 — Test multi-person poses and initial segmentation masks
+Human owner / reviewer: Not recorded; human review and participant observations are pending
+Status and date (PHT): In progress — November 6, 2026; 6 of 10 checklist items complete
+Commit / artifact / evidence location: scripts/pose_diagnostic.py; tests/test_pose_diagnostic.py; README.md; docs/TEST_REPORT.md; this note; docs/AI_DISCLOSURE.md
+Model provenance: Pose Landmarker Lite, float16, version 1; official bundle source: https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task; SHA-256 59929E1D1EE95287735DDD833B19CF4AC46D29BC7AFDDBBF6753C459690D574A. Model terms reference: https://storage.googleapis.com/mediapipe-assets/Model%20Card%20BlazePose%20GHUM%203D.pdf (Apache License 2.0). SDK terms are separately referenced at https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE (Apache License 2.0). The model card lists multiple people as out of scope.
+Checks performed and measured result:
+- PASSED — model initialization: `& .\.venv\Scripts\python.exe scripts\check_environment.py pose` → `PASSED MediaPipe 1.2.2: PoseLandmarker created from pose_landmarker_lite.task`; non-fatal XNNPACK and feedback-manager logs were emitted.
+- PASSED — deterministic checks: `& .\.venv\Scripts\python.exe -m unittest discover -s tests -v` → 12 tests passed. New checks cover asymmetric non-square frame/landmark/mask coordinates, BGR-to-RGB conversion, uniform bounded display fitting, strict timestamps, missing/mismatched/unaligned masks, two-to-one-to-zero slot clearing, and interval counts/timing that exclude warm-up; all five existing raw-preview tests passed.
+- PASSED — documented Lite diagnostic command: `& .\.venv\Scripts\python.exe scripts\pose_diagnostic.py --index 0 --model lite` opened camera index 0 with DirectShow at 640×480, verified the Lite checksum, and displayed the fitted 2×2 source/landmark and separate mask views. Three unscripted runs processed 1,367, 587, and 412 frames; snapshots showed `poses=1 masks=1`, `poses=0 masks=0`, and `poses=1 masks=1` respectively. The final snapshot also showed nine landmarks below the 0.5 visibility cue. MediaPipe emitted a non-fatal `NORM_RECT without IMAGE_DIMENSIONS` warning; landmark projection accuracy on the non-square input remains unverified. These dark, unstaged views had no ground-truth labels and are not participant-trial results. No interval was marked; no media was saved.
+- PASSED — raw preview after final diagnostic: `& .\.venv\Scripts\python.exe scripts\preview.py --index 0` reopened camera index 0 with DirectShow at 640×480, then exited cleanly after 536 reads/17.749 seconds/30.20 observed preview-loop FPS. This remains a smoke check, not a pose or two-person benchmark.
+- PASSED — diff validation: `git diff --check` → no whitespace errors.
+- COULD-NOT-RUN — staged apart, approach, hug, separation, crossing, and bystander scenarios. No operator staged consenting participants or marked scenario intervals in this session. Camera identity, secure mounting, two-person framing, lighting, distance, and angle remain unverified. Do not infer scenario performance from the unscripted feed or synthetic tests.
+- COULD-NOT-RUN — Full model comparison and conditional decision. No staged Lite failure data exists, so the comparison trigger cannot be evaluated; the Full asset was not downloaded or run. Keep this decision pending until the live trial.
+Known limitations or blocker: The installed MediaPipe API accepts `num_poses=3`, but Google’s linked model card describes multiple people as out of scope. Capacity alone does not establish reliable detections or mask ownership. No identifiable still or video was saved; no frame-referenced body/joint annotations exist yet. The model result slots are frame-local and do not establish identity or result-order stability.
+Next action (if incomplete): The operator should identify the intended camera, secure it, frame both participants fully, and run the Task 1.4 diagnostic procedure in README.md. Mark intervals with keys 1–6 and end them with 0; annotate missing joints, expected people, mask spill, and uncertain frames by sequence number. Include a fully visible third person for the bystander interval. Obtain consent from everyone visible before enabling `--save-stills` or pressing `s`. Preserve setup details and the interval summaries in docs/TEST_REPORT.md. Compare Full only if the agreed Lite failure threshold is met.
+AI usage entry (if applicable): AI-007 in docs/AI_DISCLOSURE.md.
+```
 
 ### Task 1.5 — Run the first real inpainting experiment on the RTX 4050
 

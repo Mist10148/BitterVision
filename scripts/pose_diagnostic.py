@@ -1,0 +1,422 @@
+"""Preview frame-aligned MediaPipe poses and per-person segmentation masks."""
+
+import argparse
+from collections import Counter
+from datetime import datetime
+import hashlib
+import math
+from pathlib import Path
+import statistics
+import sys
+import time
+
+try:
+    from .preview import _camera_index, _error, _open_camera
+except ImportError:
+    from preview import _camera_index, _error, _open_camera
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MODEL_PATHS = {
+    "lite": ROOT / ".models" / "pose_landmarker_lite.task",
+    "full": ROOT / ".models" / "pose_landmarker_full.task",
+}
+MODEL_URLS = {
+    "lite": "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+    "full": "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task",
+}
+LITE_SHA256 = "59929E1D1EE95287735DDD833B19CF4AC46D29BC7AFDDBBF6753C459690D574A"
+MAX_POSES = 3
+WARMUP_FRAMES = 30
+LOW_VISIBILITY_THRESHOLD = 0.5
+DISPLAY_MAX_SIZE = (1200, 760)
+SCENARIOS = {
+    ord("1"): ("apart", 2),
+    ord("2"): ("approaching", 2),
+    ord("3"): ("hugging", 2),
+    ord("4"): ("separating", 2),
+    ord("5"): ("crossing", 2),
+    ord("6"): ("bystander", 3),
+}
+POSE_COLORS = ((40, 220, 255), (255, 180, 40), (80, 255, 90))
+POSE_CONNECTIONS = (
+    (0, 1), (1, 2), (2, 3), (3, 7), (0, 4), (4, 5), (5, 6), (6, 8), (9, 10),
+    (11, 12), (11, 13), (13, 15), (15, 17), (15, 19), (15, 21), (17, 19),
+    (12, 14), (14, 16), (16, 18), (16, 20), (16, 22), (18, 20), (11, 23),
+    (12, 24), (23, 24), (23, 25), (25, 27), (27, 29), (29, 31), (27, 31),
+    (24, 26), (26, 28), (28, 30), (30, 32), (28, 32),
+)
+
+
+def _sha256(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as model_file:
+        for chunk in iter(lambda: model_file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest().upper()
+
+
+def _make_landmarker(mp, model_path):
+    options = mp.tasks.vision.PoseLandmarkerOptions(
+        base_options=mp.tasks.BaseOptions(
+            model_asset_path=str(model_path),
+            delegate=mp.tasks.BaseOptions.Delegate.CPU,
+        ),
+        running_mode=mp.tasks.vision.RunningMode.VIDEO,
+        num_poses=MAX_POSES,
+        min_pose_detection_confidence=0.5,
+        min_pose_presence_confidence=0.5,
+        min_tracking_confidence=0.5,
+        output_segmentation_masks=True,
+    )
+    return mp.tasks.vision.PoseLandmarker.create_from_options(options)
+
+
+def _bgr_to_rgb(frame, cv2, np):
+    return np.ascontiguousarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+
+
+def _timestamp_ms(read_ns, start_ns, previous_ms):
+    elapsed_ms = max(0, (read_ns - start_ns) // 1_000_000)
+    return elapsed_ms if previous_ms is None else max(previous_ms + 1, elapsed_ms)
+
+
+def _draw_pose_landmarks(cv2, display, poses):
+    height, width = display.shape[:2]
+    low_visibility = []
+    for pose_index, landmarks in enumerate(poses[:MAX_POSES]):
+        color = POSE_COLORS[pose_index]
+        points = []
+        for landmark_index, landmark in enumerate(landmarks):
+            x = int(round(landmark.x * width))
+            y = int(round(landmark.y * height))
+            point = (x, y) if 0 <= x < width and 0 <= y < height else None
+            points.append(point)
+            if point and getattr(landmark, "visibility", 1.0) < LOW_VISIBILITY_THRESHOLD:
+                low_visibility.append((pose_index, landmark_index))
+        for start, end in POSE_CONNECTIONS:
+            if start < len(points) and end < len(points) and points[start] and points[end]:
+                cv2.line(display, points[start], points[end], color, 2, cv2.LINE_AA)
+        for landmark_index, point in enumerate(points):
+            if point is not None:
+                visibility = getattr(landmarks[landmark_index], "visibility", 1.0)
+                if visibility < LOW_VISIBILITY_THRESHOLD:
+                    cv2.circle(display, point, 4, (0, 0, 255), -1, cv2.LINE_AA)
+                    cv2.putText(
+                        display,
+                        str(landmark_index),
+                        (point[0] + 4, point[1] - 4),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.4,
+                        (0, 0, 255),
+                        1,
+                        cv2.LINE_AA,
+                    )
+                else:
+                    cv2.circle(display, point, 3, color, -1, cv2.LINE_AA)
+    return low_visibility
+
+
+def _mask_array(mask, np):
+    values = mask.numpy_view() if hasattr(mask, "numpy_view") else mask
+    values = np.asarray(values)
+    if values.ndim == 3 and values.shape[2] == 1:
+        values = values[:, :, 0]
+    if values.ndim != 2 or not np.isfinite(values).all():
+        return None
+    if values.size and (values.min() < 0 or values.max() > 1):
+        return None
+    return values.astype(np.float32, copy=False)
+
+
+def _caption(cv2, panel, lines):
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    cv2.rectangle(panel, (0, 0), (panel.shape[1], 62), (0, 0, 0), -1)
+    for index, line in enumerate(lines):
+        cv2.putText(panel, line, (8, 22 + index * 19), font, 0.48, (255, 255, 255), 1, cv2.LINE_AA)
+    return panel
+
+
+def _placeholder(cv2, frame, lines):
+    return _caption(cv2, frame * 0, lines)
+
+
+def _mask_overlay(cv2, frame, probability, np):
+    heatmap = cv2.applyColorMap(np.uint8(np.clip(probability, 0, 1) * 255), cv2.COLORMAP_TURBO)
+    alpha = probability[:, :, None] * 0.55
+    return np.uint8(frame.astype(np.float32) * (1 - alpha) + heatmap.astype(np.float32) * alpha)
+
+
+def _fit_dashboard(cv2, dashboard):
+    height, width = dashboard.shape[:2]
+    scale = min(1.0, DISPLAY_MAX_SIZE[0] / width, DISPLAY_MAX_SIZE[1] / height)
+    if scale == 1.0:
+        return dashboard
+    size = (round(width * scale), round(height * scale))
+    return cv2.resize(dashboard, size, interpolation=cv2.INTER_AREA)
+
+
+def _build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenario, warmup):
+    poses = list(getattr(result, "pose_landmarks", None) or [])
+    masks = list(getattr(result, "segmentation_masks", None) or [])
+    height, width = frame.shape[:2]
+    source = frame.copy()
+    low_visibility = _draw_pose_landmarks(cv2, source, poses)
+    active = f"interval={scenario[0]} expected={scenario[1]}" if scenario else "interval=none"
+    warm = f"warm-up {sequence}/{WARMUP_FRAMES}" if warmup else "timing active"
+    source = _caption(cv2, source, (
+        f"Frame {sequence} | {width}x{height} | APP READ +{(read_ns - start_ns) / 1e9:.3f}s",
+        f"poses={len(poses)} masks={len(masks)} low-vis<0.5={len(low_visibility)} | {warm}",
+        f"{active} | 1-6 mark, 0 ends, s saves (consent), q quits",
+    ))
+
+    panels = [source]
+    counts_match = len(poses) == len(masks)
+    for slot in range(MAX_POSES):
+        if not counts_match:
+            panel = _placeholder(cv2, frame, (
+                f"Frame {sequence} | mask slot {slot}",
+                f"COUNT MISMATCH: poses={len(poses)} masks={len(masks)}",
+                "Overlay suppressed; no person attribution",
+            ))
+        elif slot >= len(masks):
+            panel = _placeholder(cv2, frame, (
+                f"Frame {sequence} | slot {slot}",
+                "No mask for this result slot",
+                "Empty panel cleared this frame",
+            ))
+        else:
+            probability = _mask_array(masks[slot], np)
+            if probability is None:
+                panel = _placeholder(cv2, frame, (
+                    f"Frame {sequence} | mask slot {slot}",
+                    "Invalid mask shape or probability values",
+                    "Overlay suppressed",
+                ))
+            elif probability.shape != (height, width):
+                panel = _placeholder(cv2, frame, (
+                    f"Frame {sequence} | mask slot {slot}",
+                    f"Unaligned mask {probability.shape[1]}x{probability.shape[0]}",
+                    f"Source {width}x{height}; overlay suppressed",
+                ))
+            else:
+                panel = _mask_overlay(cv2, frame, probability, np)
+                panel = _caption(cv2, panel, (
+                    f"Frame {sequence} | result slot {slot} | probability 0-1",
+                    "Heatmap opacity follows probability; no threshold",
+                    "Slot/color is frame-local; not a persistent identity",
+                ))
+        panels.append(panel)
+    return np.vstack((np.hstack(panels[:2]), np.hstack(panels[2:])))
+
+
+def _timing_summary(values):
+    if not values:
+        return "n=0 (all samples were warm-up)"
+    ordered = sorted(values)
+    p95 = ordered[max(0, math.ceil(0.95 * len(ordered)) - 1)]
+    return f"n={len(ordered)} p50={statistics.median(ordered):.2f} p95={p95:.2f} min={ordered[0]:.2f} max={ordered[-1]:.2f} ms"
+
+
+class _Interval:
+    def __init__(self, name, expected):
+        self.name = name
+        self.expected = expected
+        self.first_sequence = None
+        self.last_sequence = None
+        self.first_read_ns = None
+        self.last_read_ns = None
+        self.samples = 0
+        self.pose_counts = Counter()
+        self.mask_counts = Counter()
+        self.expected_frames = 0
+        self.inference_ms = []
+        self.loop_ms = []
+
+    def add(self, sequence, read_ns, pose_count, mask_count, inference_ms, loop_ms, warmup):
+        if self.first_sequence is None:
+            self.first_sequence = sequence
+            self.first_read_ns = read_ns
+        self.last_sequence = sequence
+        self.last_read_ns = read_ns
+        self.samples += 1
+        self.pose_counts[pose_count] += 1
+        self.mask_counts[mask_count] += 1
+        self.expected_frames += pose_count == self.expected
+        if not warmup:
+            self.inference_ms.append(inference_ms)
+            self.loop_ms.append(loop_ms)
+
+    def report(self, start_ns):
+        if not self.samples:
+            return
+        read_start = (self.first_read_ns - start_ns) / 1e9
+        read_end = (self.last_read_ns - start_ns) / 1e9
+        print(
+            f"Interval {self.name}: frames={self.first_sequence}-{self.last_sequence} "
+            f"app_read=+{read_start:.3f}s..+{read_end:.3f}s samples={self.samples} "
+            f"expected_poses={self.expected} expected_count_frames={self.expected_frames} "
+            f"miss_frames={self.samples - self.expected_frames} "
+            f"pose_counts={dict(sorted(self.pose_counts.items()))} "
+            f"mask_counts={dict(sorted(self.mask_counts.items()))} "
+            f"inference_ms[{_timing_summary(self.inference_ms)}] "
+            f"diagnostic_loop_ms[{_timing_summary(self.loop_ms)}]"
+        )
+
+
+def _save_still(cv2, dashboard, sequence, run_id):
+    directory = ROOT / "captures" / "task14" / run_id
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"frame_{sequence:06d}.png"
+    if not cv2.imwrite(str(path), dashboard):
+        raise OSError(f"could not save annotated still to {path}")
+    print(f"Saved consented annotated still: {path}")
+
+
+def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None):
+    clock_ns = clock_ns or time.perf_counter_ns
+    model_path = MODEL_PATHS[model_name]
+    landmarker = None
+    capture = None
+    window_created = False
+    status = 0
+    sequence = 0
+    active_interval = None
+    start_ns = None
+    previous_timestamp_ms = None
+    last_dashboard = None
+    run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
+
+    try:
+        if not model_path.is_file():
+            raise FileNotFoundError(
+                f"Pose model missing: {model_path}. Download {model_name} from {MODEL_URLS[model_name]}"
+            )
+        checksum = _sha256(model_path)
+        if model_name == "lite" and checksum != LITE_SHA256:
+            raise ValueError(f"Lite model checksum mismatch: {checksum}; expected {LITE_SHA256}")
+        print(
+            f"Model={model_name} path={model_path} sha256={checksum} "
+            "delegate=CPU mode=VIDEO num_poses=3 segmentation_masks=True "
+            "confidence=(0.5,0.5,0.5)"
+        )
+        landmarker = _make_landmarker(mp, model_path)
+        capture = _open_camera(cv2, index)
+        if capture is None:
+            return 1
+
+        window = f"BitterVision pose diagnostic - camera {index}"
+        cv2.namedWindow(window, cv2.WINDOW_AUTOSIZE)
+        window_created = True
+        start_ns = clock_ns()
+        if save_stills:
+            print(
+                "Still capture enabled: obtain consent from every visible person before pressing s. "
+                "Only the annotated still is saved locally under ignored captures/task14/."
+            )
+        else:
+            print("Still capture disabled. Use --save-stills only after everyone visible has consented.")
+
+        while True:
+            loop_start_ns = clock_ns()
+            try:
+                ok, frame = capture.read()
+                read_ns = clock_ns()
+            except Exception as exc:
+                _error(index, f"camera frame read raised {type(exc).__name__}: {exc}", "Check the camera connection and close other camera apps, then retry.")
+                status = 1
+                break
+            if not ok or frame is None or frame.size == 0:
+                _error(index, "camera frame read failed or returned an empty frame", "Check the camera connection and permissions, close other camera apps, then retry.")
+                status = 1
+                break
+
+            sequence += 1
+            timestamp_ms = _timestamp_ms(read_ns, start_ns, previous_timestamp_ms)
+            previous_timestamp_ms = timestamp_ms
+            rgb = _bgr_to_rgb(frame, cv2, np)
+            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+            inference_start_ns = clock_ns()
+            result = landmarker.detect_for_video(mp_image, timestamp_ms)
+            inference_ms = (clock_ns() - inference_start_ns) / 1_000_000
+            pose_count = len(getattr(result, "pose_landmarks", None) or [])
+            mask_count = len(getattr(result, "segmentation_masks", None) or [])
+            warmup = sequence <= WARMUP_FRAMES
+            scenario = (active_interval.name, active_interval.expected) if active_interval else None
+            dashboard = _build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenario, warmup)
+            cv2.imshow(window, _fit_dashboard(cv2, dashboard))
+            key = cv2.waitKey(1) & 0xFF
+            window_visible = cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) >= 1
+            loop_ms = (clock_ns() - loop_start_ns) / 1_000_000
+            last_dashboard = dashboard
+
+            if active_interval:
+                active_interval.add(sequence, read_ns, pose_count, mask_count, inference_ms, loop_ms, warmup)
+            if key in SCENARIOS:
+                if active_interval and active_interval.name != SCENARIOS[key][0]:
+                    active_interval.report(start_ns)
+                    active_interval = None
+                if active_interval is None:
+                    active_interval = _Interval(*SCENARIOS[key])
+                    print(f"Started {active_interval.name} interval; first sample is the next frame.")
+            elif key == ord("0") and active_interval:
+                active_interval.report(start_ns)
+                active_interval = None
+            elif key == ord("s"):
+                if save_stills:
+                    _save_still(cv2, last_dashboard, sequence, run_id)
+                else:
+                    print("Still not saved: restart with --save-stills after obtaining consent from everyone visible.")
+
+            if key == ord("q") or not window_visible:
+                break
+
+    except KeyboardInterrupt:
+        print("Pose diagnostic interrupted; releasing camera and model.")
+    except Exception as exc:
+        _error(index, f"pose diagnostic failed: {type(exc).__name__}: {exc}", "Check the model file, run the documented pose environment check, and retry.")
+        status = 1
+    finally:
+        if active_interval and start_ns is not None:
+            active_interval.report(start_ns)
+        if capture is not None:
+            try:
+                capture.release()
+            except Exception as exc:
+                print(f"Warning: could not release camera index {index}: {exc}", file=sys.stderr)
+                status = 1
+        if window_created:
+            try:
+                cv2.destroyWindow(window)
+            except Exception as exc:
+                print(f"Warning: could not close diagnostic window: {exc}", file=sys.stderr)
+                status = 1
+        if landmarker is not None:
+            try:
+                landmarker.close()
+            except Exception as exc:
+                print(f"Warning: could not close pose model: {exc}", file=sys.stderr)
+                status = 1
+        if sequence:
+            print(f"Diagnostic summary: frames={sequence}; first {WARMUP_FRAMES} flagged as warm-up.")
+    return status
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--index", type=_camera_index, default=0, help="OpenCV camera index (default: 0)")
+    parser.add_argument("--model", choices=tuple(MODEL_PATHS), default="lite", help="local official model size (default: lite)")
+    parser.add_argument("--save-stills", action="store_true", help="enable the s key to save consented annotated stills privately")
+    args = parser.parse_args(argv)
+    try:
+        import cv2
+        import mediapipe as mp
+        import numpy as np
+    except ImportError as exc:
+        _error(args.index, f"vision package import failed: {exc}", "Use the project .venv interpreter and install the documented requirements.")
+        return 1
+    return run_diagnostic(args.index, args.model, args.save_stills, cv2, mp, np)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
