@@ -121,6 +121,26 @@ Get-FileHash '.models\pose_landmarker_full.task' -Algorithm SHA256
 
 Use the same camera framing and scene, and record any difference if the exact same consented input is unavailable. A Full-model run has not yet been performed.
 
+### Participant tracking diagnostic (Task 2.1)
+
+Enable conservative participant tracking in the existing diagnostic:
+
+```powershell
+& .\.venv\Scripts\python.exe scripts\pose_diagnostic.py --index 0 --model lite --tracking
+```
+
+Persistent `ID` labels belong to current-frame observations, not MediaPipe result slots. `new` means a newly allocated track, `matched` means an unambiguous association, `ambiguous` means no identity is assigned, and `unavailable` means torso evidence is unusable. The header shows ambiguous/unavailable observations and temporarily lost tracks. A missing or invalid mask is cleared rather than borrowed from an earlier frame. Omit `--tracking` to use the original diagnostic.
+
+The tracker carries the original read time, dimensions, scene generation, and identity coordinate transform with the observations. Its thresholds are provisional: conservative matching may interrupt identities during overlap or allocate new IDs after a loss. It does not implement hug detection or covering. No live crossing, occlusion, or bystander reliability is claimed. Scenario keys 1–6, interval summaries, exit controls, and consent-gated still capture work as before; tracking does not enable saving.
+
+Run automated checks without opening a camera:
+
+```powershell
+& .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+See [the tracking contract](docs/TECHNICAL.md) and [Task 2.1 evidence](docs/TEST_REPORT.md).
+
 ### LaMa checkpoint and inpainting experiment (Task 1.5)
 
 The Task 1.2 import probe failed on November 6, 2026 with `ModuleNotFoundError: No module named 'albumentations'`. Its `bin/predict.py` also explicitly selects CPU and imports the research prediction/training-data stack. Task 1.5 instead loads only the upstream FFC generator architecture from the pinned source checkout and the generator weights from the checkpoint. This uses the existing `.venv` packages and does not install the legacy LaMa requirements or a second OpenCV provider. The old import failure remains in the [Task 1.2 checklist evidence](docs/PHASETASK.md).

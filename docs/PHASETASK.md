@@ -366,18 +366,20 @@ Definition evidence: [Technical notes](TECHNICAL.md) contain the initial rule, w
 
 ### Task 2.1 — Establish aligned perception data and participant tracks
 
-- [ ] Carry frame ID, monotonic timestamp, source dimensions, transform metadata, landmarks, confidence, and masks through perception.
-- [ ] Reject malformed shapes, non-finite coordinates, and unsupported empty outputs without crashing the preview.
-- [ ] Calculate torso position and body scale from sufficiently visible landmarks; handle a missing feature explicitly.
-- [ ] Associate observations one-to-one with existing tracks using plausible position, scale, and motion changes.
-- [ ] Gate large jumps and ambiguous matches rather than forcing every observation into an old identity.
-- [ ] Assign new track IDs and expire lost tracks after a documented bounded interval.
-- [ ] Test model result reordering and ensure it does not swap application identities automatically.
-- [ ] Test crossing, short disappearance, leaving/re-entry, and a bystander entering near the pair.
-- [ ] **Conditional:** If a library tracker is selected, configure it explicitly and associate separate pose/mask outputs; do not assume independently produced IDs match.
-- [ ] Add focused deterministic checks for one-to-one matching and rejecting ambiguous identity transfers.
+- [x] Carry frame ID, monotonic timestamp, source dimensions, transform metadata, landmarks, confidence, and masks through perception.
+- [x] Reject malformed shapes, non-finite coordinates, and unsupported empty outputs without crashing the preview.
+- [x] Calculate torso position and body scale from sufficiently visible landmarks; handle a missing feature explicitly.
+- [x] Associate observations one-to-one with existing tracks using plausible position, scale, and motion changes.
+- [x] Gate large jumps and ambiguous matches rather than forcing every observation into an old identity.
+- [x] Assign new track IDs and expire lost tracks after a documented bounded interval.
+- [x] Test model result reordering and ensure it does not swap application identities automatically.
+- [ ] Test crossing, short disappearance, leaving/re-entry, and a bystander entering near the pair. Synthetic scenarios are covered; real participant validation remains pending.
+- [x] **Conditional — NOT NEEDED:** No library tracker was selected. The local tracker associates the current frame's pose/mask observations explicitly.
+- [x] Add focused deterministic checks for one-to-one matching and rejecting ambiguous identity transfers.
 
 **Done when:** Tracks remain usable in the supported setup, and uncertain identity is represented as uncertainty rather than a confident wrong match.
+
+**Task 2.1 coding evidence — November 9, 2026 (PHT):** The user-approved coding scope is implemented in `scripts/perception.py` and the opt-in `--tracking` diagnostic. Typed frame/observation/result records preserve source coordinates and actual read time. Matching is one-to-one, gated, and conservative; ambiguous observations have no ID, lost summaries carry no stale masks, and IDs are not reused after reset. `tests/test_perception.py` covers adapter validation, reorder/mask ownership, crossing/bystander competition, loss/re-entry, timestamp ordering, resets, and mocked diagnostic integration. Full verification commands/results and the local CPU-only test-environment limitation are recorded in `docs/TEST_REPORT.md`. No webcam or participant trial, human review, threshold calibration, or live identity reliability is claimed. Task 2.1 coding completion does not close its live-validation item or the Phase 1 feasibility gaps. AI usage: AI-010.
 
 ### Task 2.2 — Implement the sustained-hug evidence calculation
 

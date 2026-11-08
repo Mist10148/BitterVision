@@ -105,3 +105,37 @@ Commands were run from `D:\Vscode Projects\BitterVision` with the existing `.ven
 The checkpoint can be safely loaded into the pinned LaMa generator and perform one synthetic FP32 request on the RTX 4050 using the current environment. The smoke request returned an 80×64 composite in 270.868 ms; its timing is not comparable to the planned 320/512 request-to-result measurements and includes neither model load reporting nor repeated warm-up/measurement statistics. No participant-scale GPU allocation/reservation peaks or experiment-time device memory samples are available. The preflight had about 4.7 GiB free, but this does not guarantee that a participant case at either size will fit.
 
 No source/mask/result comparisons exist to assess face/body remnants, mask errors, structure breaks, blur, seams, or implausible content. Hidden-scene accuracy remains unknown without ground truth. The real feasibility outcome and human review remain pending; the synthetic result does not establish successful person removal. Checkpoint terms/provenance review also remains open because the Apache-2.0 statement is the community host's claim, with no separate weights license in the archive. After receiving two consented stills and manually reviewed masks, run the README CLI and inspect all four case/size comparisons. If the 512 run fails with CUDA OOM, preserve the failure and make only the documented 384-pixel retry.
+
+## Task 2.1 — Frame-aligned perception and conservative tracking
+
+**Date (PHT):** November 9, 2026
+
+**Status:** User-approved coding scope complete; live participant validation pending
+
+**Human reviewer / operator:** Pending
+
+### Implemented behavior
+
+`scripts/perception.py` adapts 33-landmark MediaPipe observations and optional probability masks into typed, frame-aligned records with validation reasons. Source-pixel torso geometry uses visible shoulders/hips. The local tracker applies gated position/scale/motion matching with mutual-best and alternative-margin checks. Ambiguous matches receive no ID, invalid torso evidence is unavailable, and temporarily lost tracks expose summaries only. Read timestamps remain separate from adjusted inference timestamps. Scene/dimension changes clear tracks; rejected ordering leaves state unchanged; reset does not reuse IDs. See `docs/TECHNICAL.md` for provisional defaults and API details.
+
+The existing diagnostic accepts `--tracking`, annotates current-frame IDs/statuses and ambiguity/loss counts, and uses validated owned masks. Existing interval keys, warm-up/timing summaries, consent-gated still capture, and exit behavior are retained. A mocked two-frame run verifies both enabled and disabled paths and camera/model cleanup. Those mocks do not establish real camera or MediaPipe model performance.
+
+### Verification environment and results
+
+The current checkout is `E:\BitterVision`, using local Python 3.12.10. The first suite attempt could not import the existing test modules because the local environment lacked OpenCV and other dependencies. Installed the already-declared NumPy 2.5.4, opencv-contrib-python 5.0.0.93, and Pillow 13.0.0 pins. Installed PyTorch 2.12.1+cpu from the official CPU wheel index and its dependencies to run the existing tensor/preprocessing tests. This is a CPU-only test environment, not reproduction of the documented CUDA demo environment. The tracked requirements files were not changed; no new project dependency was introduced. MediaPipe model initialization, CUDA checks, and the live diagnostic were not run in this task.
+
+| Check | Result | Evidence boundary |
+| --- | --- | --- |
+| `& .\.venv\Scripts\python.exe -m unittest discover -s tests -v` | PASSED — 38 tests | 22 new adapter/tracking/diagnostic tests plus 16 existing tests; synthetic arrays, temporary synthetic input files, and mocked capture/model only. |
+| Adapter/association scenarios | PASSED | Non-square coordinates, optional presence, low confidence, malformed/non-finite poses, invalid/owned masks, count mismatch, reordered detections, scale/jump gates, one-to-one matching, ambiguous crossing/bystander competition, brief loss, timeout/re-entry, irregular timestamps, rejected ordering, reset, and scene/dimension changes. |
+| Diagnostic integration | PASSED | Labels/counts, source-aligned valid masks, cleared invalid masks, mismatched frame rejection, opt-in/default mocked runner, actual read-clock propagation, and resource cleanup. |
+| `& .\.venv\Scripts\python.exe scripts\pose_diagnostic.py --help` | PASSED | Includes `--tracking` and existing options. |
+| `& .\.venv\Scripts\python.exe -m scripts.pose_diagnostic --help` | PASSED | Package invocation remains supported. |
+| `& .\.venv\Scripts\python.exe -m py_compile scripts\perception.py scripts\pose_diagnostic.py tests\test_perception.py` | PASSED | New and modified Python files compile. |
+| `uv pip check --python .venv/Scripts/python.exe` | PASSED | All 13 installed packages are compatible; this is not a check that the complete README environment is installed. |
+| `git diff --check` | PASSED | No tracked-diff whitespace errors. |
+| Live crossing, occlusion, leaving/re-entry, and bystander trials | NOT RUN | Requires staged consenting participants and a working camera/model environment. No footage was captured or saved. |
+
+### Remaining validation
+
+Coding acceptance is complete. Real-scene identity continuity, overlap behavior, coordinate projection, and threshold calibration remain unverified. Conservative matching can interrupt tracks; sustained ambiguity followed by timeout creates new IDs rather than recovering identity. Before treating the full Task 2.1 behavioral gate as validated, run the README command in the demo environment and mark the existing scenarios, recording identity switches, uncertain intervals, mask ownership, and recovery behavior. Existing Phase 1 participant-feasibility gaps remain open. Human review is pending; no hug detector, covering, reconstruction worker, or cache was added.

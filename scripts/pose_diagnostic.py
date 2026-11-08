@@ -9,11 +9,14 @@ from pathlib import Path
 import statistics
 import sys
 import time
+from types import SimpleNamespace
 
 try:
     from .preview import _camera_index, _error, _open_camera
+    from .perception import FrameMetadata, ParticipantTracker, adapt_result
 except ImportError:
     from preview import _camera_index, _error, _open_camera
+    from perception import FrameMetadata, ParticipantTracker, adapt_result
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -131,7 +134,7 @@ def _mask_array(mask, np):
 
 def _caption(cv2, panel, lines):
     font = cv2.FONT_HERSHEY_SIMPLEX
-    cv2.rectangle(panel, (0, 0), (panel.shape[1], 62), (0, 0, 0), -1)
+    cv2.rectangle(panel, (0, 0), (panel.shape[1], len(lines) * 19 + 5), (0, 0, 0), -1)
     for index, line in enumerate(lines):
         cv2.putText(panel, line, (8, 22 + index * 19), font, 0.48, (255, 255, 255), 1, cv2.LINE_AA)
     return panel
@@ -156,19 +159,45 @@ def _fit_dashboard(cv2, dashboard):
     return cv2.resize(dashboard, size, interpolation=cv2.INTER_AREA)
 
 
-def _build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenario, warmup):
+def _tracking_label(observation):
+    identity = f"ID {observation.track_id}" if observation.track_id is not None else "ID ?"
+    return f"{identity} {observation.status}"
+
+
+def _build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenario, warmup, tracking=None):
     poses = list(getattr(result, "pose_landmarks", None) or [])
     masks = list(getattr(result, "segmentation_masks", None) or [])
     height, width = frame.shape[:2]
+    if tracking is not None:
+        # Draw only validated, current-frame observations, keeping invalid slots empty.
+        if (tracking.metadata.frame_id != sequence or tracking.metadata.timestamp != read_ns / 1e9
+                or (tracking.metadata.width, tracking.metadata.height) != (width, height)):
+            raise ValueError("Tracking result does not belong to the displayed frame")
+        poses = [[SimpleNamespace(x=p.x / width, y=p.y / height, visibility=p.visibility)
+                  for p in observation.landmarks] for observation in tracking.observations]
+        masks = [observation.mask for observation in tracking.observations]
     source = frame.copy()
     low_visibility = _draw_pose_landmarks(cv2, source, poses)
+    if tracking is not None:
+        for observation in tracking.observations:
+            if observation.torso_center is not None:
+                x, y = observation.torso_center
+                x = int(max(0, min(width - 1, x)))
+                y = int(min(height - 1, max(100, y)))
+                cv2.putText(source, _tracking_label(observation), (x, y), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.5, (255, 255, 255), 1, cv2.LINE_AA)
     active = f"interval={scenario[0]} expected={scenario[1]}" if scenario else "interval=none"
     warm = f"warm-up {sequence}/{WARMUP_FRAMES}" if warmup else "timing active"
-    source = _caption(cv2, source, (
+    header = [
         f"Frame {sequence} | {width}x{height} | APP READ +{(read_ns - start_ns) / 1e9:.3f}s",
         f"poses={len(poses)} masks={len(masks)} low-vis<0.5={len(low_visibility)} | {warm}",
         f"{active} | 1-6 mark, 0 ends, s saves (consent), q quits",
-    ))
+    ]
+    if tracking is not None:
+        ambiguous = sum(o.status == "ambiguous" for o in tracking.observations)
+        unavailable = sum(o.status == "unavailable" for o in tracking.observations)
+        header.append(f"ambiguous={ambiguous} unavailable={unavailable} lost={len(tracking.lost_tracks)}")
+    source = _caption(cv2, source, header)
 
     panels = [source]
     counts_match = len(poses) == len(masks)
@@ -186,7 +215,7 @@ def _build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenar
                 "Empty panel cleared this frame",
             ))
         else:
-            probability = _mask_array(masks[slot], np)
+            probability = None if masks[slot] is None else _mask_array(masks[slot], np)
             if probability is None:
                 panel = _placeholder(cv2, frame, (
                     f"Frame {sequence} | mask slot {slot}",
@@ -206,6 +235,13 @@ def _build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenar
                     "Heatmap opacity follows probability; no threshold",
                     "Slot/color is frame-local; not a persistent identity",
                 ))
+        if tracking is not None and slot < len(tracking.observations):
+            observation = tracking.observations[slot]
+            panel = _caption(cv2, panel, (
+                f"Frame {sequence} | slot {slot} | {_tracking_label(observation)}",
+                "Source-aligned probability mask" if observation.mask is not None else "Mask unavailable; overlay suppressed",
+                "; ".join(observation.reasons)[:100] or "Identity matching is provisional; validate with participants",
+            ))
         panels.append(panel)
     return np.vstack((np.hstack(panels[:2]), np.hstack(panels[2:])))
 
@@ -273,7 +309,7 @@ def _save_still(cv2, dashboard, sequence, run_id):
     print(f"Saved consented annotated still: {path}")
 
 
-def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None):
+def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, tracking=False):
     clock_ns = clock_ns or time.perf_counter_ns
     model_path = MODEL_PATHS[model_name]
     landmarker = None
@@ -284,6 +320,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None):
     active_interval = None
     start_ns = None
     previous_timestamp_ms = None
+    tracker = ParticipantTracker() if tracking else None
     last_dashboard = None
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
 
@@ -343,7 +380,12 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None):
             mask_count = len(getattr(result, "segmentation_masks", None) or [])
             warmup = sequence <= WARMUP_FRAMES
             scenario = (active_interval.name, active_interval.expected) if active_interval else None
-            dashboard = _build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenario, warmup)
+            tracked = None
+            if tracker is not None:
+                height, width = frame.shape[:2]
+                metadata = FrameMetadata(sequence, read_ns / 1e9, width, height)
+                tracked = tracker.update(adapt_result(metadata, result))
+            dashboard = _build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenario, warmup, tracked)
             cv2.imshow(window, _fit_dashboard(cv2, dashboard))
             key = cv2.waitKey(1) & 0xFF
             window_visible = cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) >= 1
@@ -407,6 +449,7 @@ def main(argv=None):
     parser.add_argument("--index", type=_camera_index, default=0, help="OpenCV camera index (default: 0)")
     parser.add_argument("--model", choices=tuple(MODEL_PATHS), default="lite", help="local official model size (default: lite)")
     parser.add_argument("--save-stills", action="store_true", help="enable the s key to save consented annotated stills privately")
+    parser.add_argument("--tracking", action="store_true", help="show conservative persistent IDs and uncertain associations")
     args = parser.parse_args(argv)
     try:
         import cv2
@@ -415,7 +458,7 @@ def main(argv=None):
     except ImportError as exc:
         _error(args.index, f"vision package import failed: {exc}", "Use the project .venv interpreter and install the documented requirements.")
         return 1
-    return run_diagnostic(args.index, args.model, args.save_stills, cv2, mp, np)
+    return run_diagnostic(args.index, args.model, args.save_stills, cv2, mp, np, tracking=args.tracking)
 
 
 if __name__ == "__main__":
