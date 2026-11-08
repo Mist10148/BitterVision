@@ -139,3 +139,39 @@ The current checkout is `E:\BitterVision`, using local Python 3.12.10. The first
 ### Remaining validation
 
 Coding acceptance is complete. Real-scene identity continuity, overlap behavior, coordinate projection, and threshold calibration remain unverified. Conservative matching can interrupt tracks; sustained ambiguity followed by timeout creates new IDs rather than recovering identity. Before treating the full Task 2.1 behavioral gate as validated, run the README command in the demo environment and mark the existing scenarios, recording identity switches, uncertain intervals, mask ownership, and recovery behavior. Existing Phase 1 participant-feasibility gaps remain open. Human review is pending; no hug detector, covering, reconstruction worker, or cache was added.
+
+## Task 2.2 — Hug evidence calculation
+
+**Date (PHT):** November 9, 2026
+
+**Status:** User-approved coding scope complete; recorded-interaction comparison and calibration pending
+
+**Human reviewer / operator:** Pending
+
+### Implemented behavior
+
+`scripts/hug_evidence.py` consumes the existing `TrackingResult`, preserves its frame metadata, and evaluates every eligible canonical track-ID pair independently. Each pair exposes proximity, arm, and movement statuses/values/reasons plus contributing wrist/forearm labels. Low-confidence, missing, invalid, lost, or ambiguous observations cannot supply positive evidence. New identities seed history but do not immediately qualify. A valid failed cue makes combined evidence fail; otherwise missing cues remain unavailable. Only matched identities with all cues passing produce a current-evidence pass.
+
+Movement compares normalized separation against the latest fresh sample at/before the 0.5-second look-back target. Reference tolerance is 0.2 seconds; gaps over 0.2 seconds restart pair history. Missing/ambiguous/unavailable/new identities, resets, and scene/source-coordinate changes invalidate history as specified in `docs/TECHNICAL.md`. History is bounded to 0.7 seconds by default. This is a projected-motion heuristic, not a semantic hug classifier or room-space distance estimator.
+
+The opt-in `--hug-evidence` flag automatically enables tracking and adds a bounded panel below the source-aligned diagnostic, showing every pair supported by the three-person model capacity, cue values, and explanations. Ordinary and tracking-only modes keep the existing behavior. No confirmation timer, selected-pair lock, cover, reconstruction, recording, or automatic still capture was added.
+
+### Verification environment and results
+
+Used the existing local Python 3.12.10 test environment documented under Task 2.1; no package or project dependency was added. The existing inpainting preprocessing tests ran on the local CPU-only PyTorch build. No CUDA computation, real MediaPipe model inference, webcam access, participant footage, or clip comparison occurred in this task.
+
+| Check | Result | Evidence boundary |
+| --- | --- | --- |
+| `& .\.venv\Scripts\python.exe -m unittest discover -s tests -v` | PASSED — 66 tests | 28 new hug-evidence/diagnostic tests plus 38 existing tests. Synthetic geometry, arrays, and mocked capture/model only. |
+| Geometry and cue combinations | PASSED | Non-square pixel mapping, unequal torso scale, inclusive thresholds, both people/both arms, wrist/forearm evidence, clamped/zero-length segments, missing/low-confidence joints, torso confidence, no-arm negatives, fail/unavailable precedence, and configuration validation. |
+| Pair history | PASSED | Stable/approaching/separating motion, warm-up, irregular timestamps, reference freshness, long gaps, absence/ambiguity, invalid geometry, new IDs, lost summaries, reordered results, three independent pairs, scene/dimension/reset handling, bounded history, duplicate-ID rejection, ordering rejection without mutation, and preserved input records. |
+| Diagnostic integration | PASSED | All three pair labels, values/reasons, no-pair explanation, bounded panel, unchanged dashboard pixels, stale evidence-frame rejection, flag propagation, automatically enabled tracking, retained intervals, consent-gated still saving, and camera/model cleanup. Existing plain/tracking-mode tests also passed. |
+| `& .\.venv\Scripts\python.exe scripts\pose_diagnostic.py --help` | PASSED | Includes `--hug-evidence` and existing options. |
+| `& .\.venv\Scripts\python.exe -m scripts.pose_diagnostic --help` | PASSED | Package invocation supported. |
+| `& .\.venv\Scripts\python.exe -m py_compile scripts\hug_evidence.py scripts\pose_diagnostic.py tests\test_hug_evidence.py` | PASSED | New/modified Python files compile. |
+| `git diff --check` and new-file whitespace scan | PASSED | No trailing whitespace or merge markers in the new implementation/tests. |
+| Recorded hugs and negative interactions | NOT RUN | No consented recordings supplied; no measured false-positive/false-negative claims or threshold tuning. |
+
+### Remaining validation
+
+Run the README hug-evidence diagnostic in the configured demo environment and compare cues against the reserved positive/negative recordings before tuning. Document actual false positives, unavailable intervals, pose/mask failures, and unsupported depth/overlap cases. A stable close interaction with an arm near another torso may still pass these heuristics; real hug accuracy has not been established. All thresholds remain provisional. Human review, Phase 1 feasibility trials, and Task 2.1 live-validation gaps remain open. Task 2.3 will add sustained timing/confirmation separately.

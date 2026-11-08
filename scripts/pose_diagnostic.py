@@ -9,14 +9,17 @@ from pathlib import Path
 import statistics
 import sys
 import time
+import textwrap
 from types import SimpleNamespace
 
 try:
     from .preview import _camera_index, _error, _open_camera
     from .perception import FrameMetadata, ParticipantTracker, adapt_result
+    from .hug_evidence import HugEvidenceCalculator
 except ImportError:
     from preview import _camera_index, _error, _open_camera
     from perception import FrameMetadata, ParticipantTracker, adapt_result
+    from hug_evidence import HugEvidenceCalculator
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -254,6 +257,39 @@ def _timing_summary(values):
     return f"n={len(ordered)} p50={statistics.median(ordered):.2f} p95={p95:.2f} min={ordered[0]:.2f} max={ordered[-1]:.2f} ms"
 
 
+def _append_evidence_panel(cv2, np, dashboard, evidence, tracking):
+    if evidence.metadata != tracking.metadata:
+        raise ValueError("Evidence does not belong to the displayed tracking frame")
+    lines = ["HUG EVIDENCE (provisional; not confirmation) | P=proximity A=arms M=movement"]
+    if not evidence.pairs:
+        lines.append("Fewer than two eligible tracks; pair evidence unavailable")
+    for pair in evidence.pairs[:3]:
+        def summary(cue):
+            value = "-" if cue.value is None else f"{cue.value:.3f}"
+            return f"{cue.status} {value}"
+        lines.extend((
+            f"IDs {pair.pair[0]}/{pair.pair[1]} {pair.status} | P {summary(pair.proximity)} | A {summary(pair.arm)} | M {summary(pair.movement)}",
+            f"P: {pair.proximity.reason} | A: {pair.arm.reason}",
+            f"M: {pair.movement.reason}",
+            "Arm features: " + (", ".join(pair.arm_features) or "none usable"),
+        ))
+    if len(evidence.pairs) > 3:
+        lines.append(f"{len(evidence.pairs) - 3} more pairs omitted from diagnostic (model capacity is three people)")
+    lines.extend(evidence.excluded_reasons[:3])
+    lines = lines[:18]
+    width = dashboard.shape[1]
+    panel = np.zeros((len(lines) * 20 + 12, width, 3), dtype=np.uint8)
+    for index, line in enumerate(lines):
+        # Fit bounded text without changing the source-coordinate dashboard above it.
+        limit = len(line)
+        while cv2.getTextSize(line, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)[0][0] > width - 16 and limit > 5:
+            limit -= 1
+            line = textwrap.shorten(lines[index], width=limit, placeholder="...")
+        cv2.putText(panel, line, (8, 22 + index * 20), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.45, (255, 255, 255), 1, cv2.LINE_AA)
+    return np.vstack((dashboard, panel))
+
+
 class _Interval:
     def __init__(self, name, expected):
         self.name = name
@@ -309,7 +345,7 @@ def _save_still(cv2, dashboard, sequence, run_id):
     print(f"Saved consented annotated still: {path}")
 
 
-def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, tracking=False):
+def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, tracking=False, hug_evidence=False):
     clock_ns = clock_ns or time.perf_counter_ns
     model_path = MODEL_PATHS[model_name]
     landmarker = None
@@ -320,7 +356,8 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
     active_interval = None
     start_ns = None
     previous_timestamp_ms = None
-    tracker = ParticipantTracker() if tracking else None
+    tracker = ParticipantTracker() if tracking or hug_evidence else None
+    evidence_calculator = HugEvidenceCalculator() if hug_evidence else None
     last_dashboard = None
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
 
@@ -386,6 +423,9 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                 metadata = FrameMetadata(sequence, read_ns / 1e9, width, height)
                 tracked = tracker.update(adapt_result(metadata, result))
             dashboard = _build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenario, warmup, tracked)
+            if evidence_calculator is not None:
+                evidence = evidence_calculator.update(tracked)
+                dashboard = _append_evidence_panel(cv2, np, dashboard, evidence, tracked)
             cv2.imshow(window, _fit_dashboard(cv2, dashboard))
             key = cv2.waitKey(1) & 0xFF
             window_visible = cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) >= 1
@@ -450,6 +490,7 @@ def main(argv=None):
     parser.add_argument("--model", choices=tuple(MODEL_PATHS), default="lite", help="local official model size (default: lite)")
     parser.add_argument("--save-stills", action="store_true", help="enable the s key to save consented annotated stills privately")
     parser.add_argument("--tracking", action="store_true", help="show conservative persistent IDs and uncertain associations")
+    parser.add_argument("--hug-evidence", action="store_true", help="show per-pair hug cues (enables tracking; no confirmation)")
     args = parser.parse_args(argv)
     try:
         import cv2
@@ -458,7 +499,8 @@ def main(argv=None):
     except ImportError as exc:
         _error(args.index, f"vision package import failed: {exc}", "Use the project .venv interpreter and install the documented requirements.")
         return 1
-    return run_diagnostic(args.index, args.model, args.save_stills, cv2, mp, np, tracking=args.tracking)
+    return run_diagnostic(args.index, args.model, args.save_stills, cv2, mp, np,
+                          tracking=args.tracking, hug_evidence=args.hug_evidence)
 
 
 if __name__ == "__main__":

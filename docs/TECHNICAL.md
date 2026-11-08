@@ -1,6 +1,6 @@
 # Technical Notes
 
-These definitions remain subject to calibration. Task 2.1 perception/tracking is implemented; the hug-rule definitions below remain a specification for later tasks.
+These definitions remain subject to calibration. Task 2.1 perception/tracking and Task 2.2 current hug evidence are implemented. Temporal confirmation and release remain specifications for Task 2.3.
 
 ## Task 2.1 — Perception and tracking contract
 
@@ -30,9 +30,39 @@ Lost summaries contain only ID, last-seen time, and age. They contain no old mas
 
 The opt-in `--tracking` diagnostic renders current-frame IDs/status and validated masks; `q`, interval keys, timing, and consent-gated still capture are retained. Automated tests cover the adapter, conservative association, synthetic crossing/bystander competition, and diagnostic integration. Real interaction trials, parameter calibration, and human review remain pending. Ambiguous overlap can interrupt continuity; no appearance-based re-identification is implemented.
 
+## Task 2.2 — Current hug-evidence contract
+
+`scripts/hug_evidence.py` adds frozen `HugEvidenceConfig`, `CueEvidence`, `PairEvidence`, and `EvidenceResult` records, plus `HugEvidenceCalculator.update(TrackingResult)` and `reset()`. The result carries the original frame metadata, all canonical sorted track-ID pairs, per-cue values/reasons, combined statuses, contributing arm-feature identifiers, and excluded-observation reasons. Input tracking records and masks are not modified.
+
+Only current observations with unique assigned IDs, status `new` or `matched`, 33 landmarks, and usable torso geometry participate. Torso landmarks and arm features require finite image coordinates and visibility >=0.5, plus presence >=0.5 when supplied. Missing presence is allowed. Duplicate non-null IDs or non-increasing frame IDs/timestamps raise `ValueError` before history changes. Lost summaries never supply observations. Geometry consumes the existing source-pixel X/Y values directly; Z is unused.
+
+### Configurable defaults and interpretation
+
+| Config field | Default | Meaning |
+| --- | --- | --- |
+| `visibility` | 0.5 | Minimum visibility and optional presence for torso/arm features. |
+| `proximity` | 1.5 | Maximum torso-center distance divided by mean torso length. |
+| `arm_distance` | 0.5 | Maximum usable wrist/forearm distance to the other torso center, divided by mean torso length. |
+| `movement_window` | 0.5 seconds | Look-back interval for normalized torso-distance comparison. |
+| `reference_tolerance` | 0.2 seconds | Maximum extra age of the sample at or before the look-back target. |
+| `max_pair_gap` | 0.2 seconds | Maximum gap between successive valid pair observations before restarting history. |
+| `max_distance_increase` | 0.25 | Maximum increase in normalized torso separation over the reference interval. |
+
+All configuration values must be finite and positive; visibility must also be <=1. Threshold comparisons are inclusive. Time comparisons use a 1e-9-second tolerance for floating-point boundary arithmetic.
+
+For arms, inspect each person's left/right wrist and elbow against the other torso center. A usable wrist contributes its point distance; a usable elbow plus wrist contributes a clamped point-to-segment distance. A zero-length forearm is treated as its endpoint. The smallest normalized distance supplies arm evidence, with tied contributing feature labels retained. Usable features outside the threshold fail; no usable features means unavailable. An unusable elbow does not discard a valid wrist.
+
+Each pair stores normalized-distance samples independently. Movement uses the most recent sample at or before `timestamp - movement_window`, provided it is within `reference_tolerance` of that target. Compare current normalized distance minus the reference normalized distance, each using that frame's mean torso length. This describes projected motion, not room-space separation. Samples older than window+tolerance (0.7 seconds by default) are discarded.
+
+A missing/ambiguous/unavailable participant removes its pair history. A `new` participant or gap over `max_pair_gap` restarts that pair's history; the current valid sample seeds a fresh window. Scene-generation or source-coordinate changes clear all history. Reset also clears the ordering baseline. Pair histories survive result reordering but never transfer to new IDs or another pair.
+
+Combined status is `fail` if any valid cue fails, `pass` only if both participants are `matched` and proximity/arms/movement all pass, otherwise `unavailable`. New tracks cannot immediately pass; movement starts unavailable. This status is current evidence only: no candidate time, confirmed event, selected pair, cover, or reconstruction request is produced.
+
+`--hug-evidence` enables tracking and adds a bounded explanation panel below the existing diagnostic. Its three-person model capacity yields at most three pair rows. Display fitting happens after source-aligned drawing; no inference coordinates change. Ordinary and tracking-only modes retain their prior behavior. Automated checks cover geometry/history and mocked integration; real clips, false-positive analysis, calibration, and human review remain pending.
+
 #### Initial rule and feature contract
 
-This is a **provisional specification, not an implemented or validated detector**. It targets two people visible in a stationary camera view, with shoulders, hips and at least one relevant arm sufficiently visible. Crowds, strongly obscured bodies, moving cameras, and people at substantially different depths are outside the initial supported scope.
+This is a **provisional rule with implemented geometry/movement cues, not a validated or confirming detector**. Temporal persistence/release below remains future Task 2.3 work. It targets two people visible in a stationary camera view, with shoulders, hips and at least one relevant arm sufficiently visible. Crowds, strongly obscured bodies, moving cameras, and people at substantially different depths are outside the initial supported scope.
 
 - Each observation supplies a stable track ID, monotonic timestamp in seconds, source width and height, and MediaPipe image landmarks: left/right shoulders (11/12), elbows (13/14), wrists (15/16), and hips (23/24), including visibility. Both tracks must refer to the same source frame. Result-array positions are not track IDs.
 - A landmark is usable only if its coordinates and visibility are finite and visibility is at least **0.5**. Convert normalized `(x, y)` to source pixels `(x × width, y × height)` before measuring Euclidean distances. Missing, invalid, or low-visibility landmarks are unavailable, not positive evidence.

@@ -383,16 +383,18 @@ Definition evidence: [Technical notes](TECHNICAL.md) contain the initial rule, w
 
 ### Task 2.2 — Implement the sustained-hug evidence calculation
 
-- [ ] Calculate normalized torso proximity in consistent pixel coordinates, accounting for image aspect ratio.
-- [ ] Calculate usable arm-to-other-torso evidence from visible shoulders, elbows, and wrists.
-- [ ] Combine proximity, arm geometry, and compatible relative movement; do not trigger from proximity alone.
-- [ ] Exclude low-confidence or missing joints from positive evidence rather than filling them with convenient defaults.
-- [ ] Attach candidate evidence to the same pair of participant tracks on successive updates.
-- [ ] Add a debug explanation showing which conditions passed, failed, or were unavailable.
+- [x] Calculate normalized torso proximity in consistent pixel coordinates, accounting for image aspect ratio.
+- [x] Calculate usable arm-to-other-torso evidence from visible shoulders, elbows, and wrists.
+- [x] Combine proximity, arm geometry, and compatible relative movement; do not trigger from proximity alone.
+- [x] Exclude low-confidence or missing joints from positive evidence rather than filling them with convenient defaults.
+- [x] Attach candidate evidence to the same pair of participant tracks on successive updates.
+- [x] Add a debug explanation showing which conditions passed, failed, or were unavailable.
 - [ ] Compare the first rules against recorded hugs and negative interactions; log systematic false positives before tuning.
-- [ ] Document the chosen initial thresholds and their physical/visual meaning so team members can explain them.
+- [x] Document the chosen initial thresholds and their physical/visual meaning so team members can explain them.
 
 **Done when:** Each candidate decision can be explained from visible evidence and tested on the recordings.
+
+**Task 2.2 coding evidence — November 9, 2026 (PHT):** User-approved coding scope implemented in `scripts/hug_evidence.py`, with opt-in `--hug-evidence` diagnostic integration. Every eligible track pair gets independent proximity, wrist/forearm, and movement evidence with pass/fail/unavailable explanations. Fresh same-pair history is required; lost/ambiguous identities never contribute unseen evidence. `tests/test_hug_evidence.py` adds deterministic geometry/history and mocked diagnostic checks. Thresholds are documented in `docs/TECHNICAL.md` and remain provisional. Full-suite/CLI/compile results are recorded in `docs/TEST_REPORT.md`. Recorded hugs/negative interactions, systematic false-positive analysis, tuning, human review, and earlier live-validation gaps remain pending. No Task 2.3 timing/confirmation or downstream effect was added. AI usage: AI-011.
 
 ### Task 2.3 — Implement timing, confirmation, and release states
 

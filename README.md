@@ -141,6 +141,20 @@ Run automated checks without opening a camera:
 
 See [the tracking contract](docs/TECHNICAL.md) and [Task 2.1 evidence](docs/TEST_REPORT.md).
 
+### Hug-evidence diagnostic (Task 2.2)
+
+Show provisional hug-like evidence for every reliable tracked pair:
+
+```powershell
+& .\.venv\Scripts\python.exe scripts\pose_diagnostic.py --index 0 --model lite --hug-evidence
+```
+
+`--hug-evidence` automatically enables tracking. The panel below the existing dashboard shows each pair's `pass`, `fail`, or `unavailable` status, normalized proximity (`P`), arm distance (`A`), movement change (`M`), reasons, and contributing wrist/forearm features. Fewer than two eligible tracks produces an explicit unavailable explanation. Three eligible people produce three independent pairs; this mode does not select a pair.
+
+Defaults are torso distance <=1.5 mean torso lengths, wrist/forearm-to-other-torso distance <=0.5 mean torso lengths, and normalized torso-distance increase <=0.25 over a 0.5-second window. Movement needs fresh same-pair history; ambiguity, loss, new identities, scene changes, and observation gaps over 0.2 seconds restart that history. Lost tracks do not supply evidence. These thresholds are configurable through `HugEvidenceConfig` and remain uncalibrated.
+
+A passing row means current supporting evidence, not a confirmed hug. Persistence timers and pair locking belong to Task 2.3. No cover or reconstruction is triggered. Existing keys, interval timing, and consent-gated still capture are retained; this flag does not enable saving. Omit it to retain the ordinary/tracking-only diagnostic. Real-clip comparison, calibration, and live validation remain pending. See [technical definitions](docs/TECHNICAL.md) and [test evidence](docs/TEST_REPORT.md).
+
 ### LaMa checkpoint and inpainting experiment (Task 1.5)
 
 The Task 1.2 import probe failed on November 6, 2026 with `ModuleNotFoundError: No module named 'albumentations'`. Its `bin/predict.py` also explicitly selects CPU and imports the research prediction/training-data stack. Task 1.5 instead loads only the upstream FFC generator architecture from the pinned source checkout and the generator weights from the checkpoint. This uses the existing `.venv` packages and does not install the legacy LaMa requirements or a second OpenCV provider. The old import failure remains in the [Task 1.2 checklist evidence](docs/PHASETASK.md).
