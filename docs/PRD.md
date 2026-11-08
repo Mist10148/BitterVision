@@ -252,6 +252,8 @@ This is a heuristic for a supported hug-like gesture, not a trained semantic gua
 
 MediaPipe world coordinates are centered on each person's hips. Subtracting separate people's world landmarks does not provide their separation in a shared room coordinate system. Use image-space evidence initially. [S2]
 
+The initial rule targets two visible people in a fixed-camera view. It combines body proximity, arm position, movement, and sustained evidence; the initial timing and thresholds are provisional. The detailed feature definitions and examples are in [the technical notes](TECHNICAL.md).
+
 ### 9.2 Missing and uncertain evidence
 
 - Reject invalid tracks and low-confidence joints as positive evidence.
@@ -398,6 +400,8 @@ No database, telemetry service, message broker, or remote inference endpoint is 
 Create a small consented collection with at least 10 positive interaction events and 20 negative events as an initial feasibility set. Include multiple sessions, distances, and supported lighting conditions. This is a smoke/evaluation set, not evidence of general population accuracy.
 
 Separate tuning and evaluation recordings by clip/session. Do not tune thresholds on every recording and then report the same collection as independent validation. Label event intervals, expected participants, and known occlusions.
+
+Keep consented recordings and labels private, and reserve whole sessions for either tuning or evaluation. The [technical notes](TECHNICAL.md) define the initial naming and labeling format.
 
 | Scenario | Expected behavior |
 | --- | --- |

@@ -323,13 +323,15 @@ AI usage entry (if applicable): AI-007 in docs/AI_DISCLOSURE.md.
 
 - [ ] Obtain consent for saved recordings; agree where clips are stored, who can access them, and when they will be deleted.
 - [ ] Record short initial clips of a sustained hug, a brief hug, walking past, standing close, and briefly facing each other.
-- [ ] Define the visible hug-like interaction the prototype will support, including framing, torso proximity, arm evidence, and persistence.
-- [ ] Define clearly unsupported cases such as arbitrary crowds, strongly obscured bodies, and a moving camera.
-- [ ] Specify torso/arm features in a consistent image coordinate system normalized by observed body size.
-- [ ] Document why person-centered world landmarks do not establish inter-person distance in a shared room coordinate system.
-- [ ] Use 1.5 seconds only as an initial persistence experiment; list confidence, gap, release, and proximity values that still need calibration.
+- [x] Define the visible hug-like interaction the prototype will support, including framing, torso proximity, arm evidence, and persistence.
+- [x] Define clearly unsupported cases such as arbitrary crowds, strongly obscured bodies, and a moving camera.
+- [x] Specify torso/arm features in a consistent image coordinate system normalized by observed body size.
+- [x] Document why person-centered world landmarks do not establish inter-person distance in a shared room coordinate system.
+- [x] Use 1.5 seconds only as an initial persistence experiment; list confidence, gap, release, and proximity values that still need calibration.
 - [ ] Separate tuning clips from held-out evaluation clips by recording/session and reserve the latter before tuning.
-- [ ] Establish a clip/event naming convention and expected outcome labels; expand the set during Phase 2.
+- [x] Establish a clip/event naming convention and expected outcome labels; expand the set during Phase 2.
+
+Definition evidence: [Technical notes](TECHNICAL.md) contain the initial rule, worked examples, and private clip/label convention. These are provisional definitions, not an implemented detector or real-world validation. Human owner/reviewer: pending. Real recordings and the actual session split remain outstanding.
 
 **Done when:** The first detector has an explicit behavioral definition and real positive/negative examples to test against.
 
