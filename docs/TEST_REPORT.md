@@ -48,3 +48,60 @@ Still capture is disabled by default. Only use `--save-stills` and **s** after o
 ## Next action
 
 An operator should identify and secure the intended camera, frame two willing participants fully, record the setup, and run the six marked scenarios with the diagnostic command above. Add the interval summaries and consented private still references—or frame-based notes if no media is retained—before deciding whether to compare Full.
+
+## Task 1.5 — Big-LaMa still-image experiment
+
+**Date (PHT):** November 8, 2026
+**Status:** Synthetic CUDA integration passed; real two-person experiment pending inputs
+**Human reviewer / operator:** Pending
+
+### Artifact and terms
+
+The selected artifact is the upstream-instructions-linked `smartywu/big-lama` archive at Hugging Face revision `05cb2be7f8dbe6ca7c6e78f4fc827a4b2baaa4a`. The source checkout is `advimman/lama` at `786f5936b27fb3dacd2b1ad799e4de968ea697e7`; the adapter imports its generator builder rather than `bin/predict.py`, which selects CPU and imports the broader prediction/data stack. The original LaMa predictor import failure at `albumentations` remains historical Task 1.2 evidence.
+
+| Artifact | Source / revision | SHA-256 | Terms status |
+| --- | --- | --- | --- |
+| `big-lama.zip` | `smartywu/big-lama`, `05cb2be7f8dbe6ca7c6e78f4fc827a4b2baaa4a` | `F1B358CA24093B93A106183B98A3DEA6E8ED09F3B43EA7251EB2C81E7B4575F6` | Community-hosted checkpoint; host README declares Apache-2.0 and credits original authors. That is the uploader's claim, not independently confirmed as the upstream checkpoint license. Archive contains no separate license file; exact checkpoint terms and provenance still require human review. |
+| `models/best.ckpt` | Extracted from the pinned archive above | `FCCB7ADFFD53EC0974EE5503C3731C2C2F1E7E07856FD9228CDCC0B46FD5D423` | Same checkpoint terms uncertainty. |
+| LaMa source | `advimman/lama`, commit `786f5936b27fb3dacd2b1ad799e4de968ea697e7` | Source checkout | Source code has its own Apache-2.0 license. This code license does not establish the checkpoint's terms. |
+
+The upstream inference instructions link the community-hosted archive, whose README says it is hosted for easier download. No checkpoint conversion or export was used. The zip structure and archive integrity were checked before extracting the checkpoint. Both model and source remain under ignored `.models/`; no new package or OpenCV provider was installed. The LaMa source-code license is not treated as a license grant for the separate checkpoint weights.
+
+### Machine and input boundary
+
+The canonical checkout is `D:\Vscode Projects\BitterVision`, on `main` at `3cb3dcd` before these Task 1.5 edits. Runtime: Windows, Python 3.12.10, PyTorch 2.12.1+cu132, CUDA runtime 13.2, torchvision 0.27.1+cu132, NumPy 2.5.4, OpenCV 5.0.0, Pillow 13.0.0, Hydra 1.3.8, OmegaConf 2.3.1, PyTorch Lightning 2.6.6, scikit-image 0.26.0, MediaPipe 1.2.2. Device: NVIDIA GeForce RTX 4050 Laptop GPU, driver 610.62, 6,141 MiB reported total memory.
+
+No files were present under `captures/`, `recordings/`, or `outputs/`; no participant consent, source still, or manually reviewed mask was available. No participant media was created, processed, or sent to an external tool. Consequently there is no input provenance, mask author/correction record, real output directory, or visual quality result for this report. The synthetic check below saved no media.
+
+Immediately before the final synthetic check, the `nvidia-smi` sample reported 1,117 MiB used and 4,804 MiB free. A Windows process snapshot listed Codex, Edge, Discord, Viber, NVIDIA Overlay/Broadcast, NitroSense, and Windows shell/system processes. The WDDM compute-process query returned PID 2032 as insufficient permissions and no per-process memory values for the listed processes. These are preflight observations only, not samples taken during an experiment; no applications were closed. The runner samples device memory every 250 ms and may miss short peaks, and it records process details only when the driver exposes them.
+
+### Integration and preprocessing contract
+
+`scripts/inpaint_experiment.py` verifies the source commit, loads the generator configuration, and safely loads only the generator weights from `best.ckpt` on CPU with `weights_only=True`. The required Lightning/OmegaConf metadata types are narrowly allowlisted; unused `defaultdict` metadata is converted to a plain dictionary. The model and input tensors are explicitly placed on `cuda:0`, run in evaluation/inference mode, and never fall back to CPU. Model state/input placement was checked by the passing smoke run.
+
+The input contract is a clean RGB 8-bit still and a same-size 8-bit grayscale binary mask with values only `0` or `255`; white pixels (`255`) are replaced and black (`0`) retained. Image and mask preserve aspect ratio at each long-side cap. The image uses area interpolation and the mask nearest-neighbor; arrays become float32 NCHW tensors in `[0,1]`. Padding is symmetric on the right/bottom to a multiple of 8, then removed from outputs. The raw generator prediction is saved separately from a composite that preserves unmasked source pixels. Both outputs are cropped to the resized source dimensions; they are not enlarged back to original dimensions. Unreadable files, mismatched dimensions, non-binary values, invalid array shapes/types, and empty masks are rejected before inference.
+
+Deterministic tests cover white/black mask polarity, asymmetric non-square resize/padding alignment, invalid arrays, and unreadable/mismatched files. No test claims participant reconstruction quality.
+
+### Commands and observed results
+
+Commands were run from `D:\Vscode Projects\BitterVision` with the existing `.venv`:
+
+| Command | Status | Actual result |
+| --- | --- | --- |
+| `& .\.venv\Scripts\python.exe -m unittest discover -s tests -v` | PASSED | 16 tests passed: four inpainting contract checks, seven pose diagnostic checks, and five preview checks. |
+| `& .\.venv\Scripts\python.exe scripts\check_environment.py opencv` | PASSED | `PASSED OpenCV 5.0.0: synthetic grayscale image (3, 4)` |
+| `& .\.venv\Scripts\python.exe scripts\check_environment.py pose` | PASSED | `PASSED MediaPipe 1.2.2: PoseLandmarker created from pose_landmarker_lite.task`; non-fatal XNNPACK/feedback-manager messages appeared. |
+| `& .\.venv\Scripts\python.exe scripts\check_environment.py gpu` | PASSED | `PyTorch 2.12.1+cu132; CUDA runtime=13.2; available=True`; `PASSED CUDA device=NVIDIA GeForce RTX 4050 Laptop GPU tensor=cuda:0 result=36`. |
+| `& .\.venv\Scripts\python.exe -m pip check` | PASSED | `No broken requirements found.` |
+| `& .\.venv\Scripts\python.exe scripts\check_environment.py inpainting --model-dir .models\big-lama` | PASSED | `PASSED Big-LaMa synthetic CUDA check: output=80x64 device=cuda:0 precision=float32 elapsed_ms=270.868`. The single synthetic request is an integration smoke check, not the planned measured benchmark. A non-fatal message noted Triton was unavailable for FLOP counting. |
+| `& .\.venv\Scripts\python.exe -m py_compile scripts\inpaint_experiment.py scripts\check_environment.py tests\test_inpaint_experiment.py` | PASSED | All three files compiled. |
+| `& .\.venv\Scripts\python.exe scripts\inpaint_experiment.py --help` | PASSED | Documented CLI options rendered, including two repeated `--case` groups, sizes, warm-ups/repetitions, and `--smoke-check`. |
+| `git diff --check` | PASSED | Final check after the implementation and documentation edits reported no whitespace errors. |
+| Real two-case CLI | COULD-NOT-RUN | No consented source/mask pairs were supplied. The 320/512 (or one allowed 384 recovery), repeated timings, per-size memory, saved comparisons, and participant visual inspection were not run. |
+
+### Result, limitations, and next action
+
+The checkpoint can be safely loaded into the pinned LaMa generator and perform one synthetic FP32 request on the RTX 4050 using the current environment. The smoke request returned an 80×64 composite in 270.868 ms; its timing is not comparable to the planned 320/512 request-to-result measurements and includes neither model load reporting nor repeated warm-up/measurement statistics. No participant-scale GPU allocation/reservation peaks or experiment-time device memory samples are available. The preflight had about 4.7 GiB free, but this does not guarantee that a participant case at either size will fit.
+
+No source/mask/result comparisons exist to assess face/body remnants, mask errors, structure breaks, blur, seams, or implausible content. Hidden-scene accuracy remains unknown without ground truth. The real feasibility outcome and human review remain pending; the synthetic result does not establish successful person removal. Checkpoint terms/provenance review also remains open because the Apache-2.0 statement is the community host's claim, with no separate weights license in the archive. After receiving two consented stills and manually reviewed masks, run the README CLI and inspect all four case/size comparisons. If the 512 run fails with CUDA OOM, preserve the failure and make only the documented 384-pixel retry.

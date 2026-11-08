@@ -1,7 +1,6 @@
 """Small, independent checks for the local BitterVision development environment."""
 
 import argparse
-import importlib
 import platform
 import sys
 from pathlib import Path
@@ -9,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = ROOT / ".models" / "pose_landmarker_lite.task"
-LAMA = ROOT / ".models" / "lama-source"
+BIG_LAMA = ROOT / ".models" / "big-lama"
 
 
 def check_opencv():
@@ -97,23 +96,22 @@ def check_gpu():
     print(f"PASSED CUDA device={torch.cuda.get_device_name(device)} tensor={values.device} result={result.item():g}")
 
 
-def check_lama():
-    if not (LAMA / "bin" / "predict.py").is_file():
-        raise FileNotFoundError(f"LaMa source missing: {LAMA}; follow README source checkout step")
-    sys.path.insert(0, str(LAMA))
-    # shortcut: checks imports only; load the checkpoint and run inference in Task 1.5.
+def check_inpainting(model_dir):
+    sys.path.insert(0, str(ROOT))
     try:
-        importlib.import_module("bin.predict")
+        from scripts.inpaint_experiment import smoke_check
+
+        smoke_check(model_dir)
     except Exception as exc:
-        print(f"FAILED LaMa imports: {type(exc).__name__}: {exc}")
+        print(f"FAILED Big-LaMa CUDA integration check: {type(exc).__name__}: {exc}")
         raise SystemExit(1) from exc
-    print("PASSED LaMa: upstream bin.predict imports with the environment dependencies")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("check", choices=("opencv", "numpy", "camera", "pose", "gpu", "lama"))
+    parser.add_argument("check", choices=("opencv", "numpy", "camera", "pose", "gpu", "inpainting"))
     parser.add_argument("--index", type=int, default=0, help="OpenCV camera index for the camera check")
+    parser.add_argument("--model-dir", type=Path, default=BIG_LAMA, help="extracted Big-LaMa directory")
     args = parser.parse_args()
     print(f"Python {platform.python_version()} ({platform.architecture()[0]}): {sys.executable}")
     {
@@ -122,7 +120,7 @@ def main():
         "camera": lambda: check_camera(args.index),
         "pose": check_pose,
         "gpu": check_gpu,
-        "lama": check_lama,
+        "inpainting": lambda: check_inpainting(args.model_dir),
     }[args.check]()
 
 

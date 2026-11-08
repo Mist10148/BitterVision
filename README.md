@@ -121,16 +121,54 @@ Get-FileHash '.models\pose_landmarker_full.task' -Algorithm SHA256
 
 Use the same camera framing and scene, and record any difference if the exact same consented input is unavailable. A Full-model run has not yet been performed.
 
-### LaMa integration status
+### LaMa checkpoint and inpainting experiment (Task 1.5)
 
-Task 1.2 checks only whether the chosen inference integration can be initialized/imported. The upstream import check currently **fails** with `ModuleNotFoundError: No module named 'albumentations'`. The upstream requirements also install `opencv-python`, which provides the same `cv2` module as MediaPipe's `opencv-contrib-python`; do not install both into this environment. No checkpoint inference, timing, or image-quality evaluation has been run. These experiments belong to Task 1.5. To repeat the import probe from a checkout with network access:
+The Task 1.2 import probe failed on November 6, 2026 with `ModuleNotFoundError: No module named 'albumentations'`. Its `bin/predict.py` also explicitly selects CPU and imports the research prediction/training-data stack. Task 1.5 instead loads only the upstream FFC generator architecture from the pinned source checkout and the generator weights from the checkpoint. This uses the existing `.venv` packages and does not install the legacy LaMa requirements or a second OpenCV provider. The old import failure remains in the [Task 1.2 checklist evidence](docs/PHASETASK.md).
+
+The selected checkpoint archive is `smartywu/big-lama` at immutable revision `05cb2be7f8dbe6ca7c6e78f4fc827a4b2baaa4a`, linked by the [upstream LaMa inference instructions](https://github.com/advimman/lama/blob/786f5936b27fb3dacd2b1ad799e4de968ea697e7/README.md#inference). It is hosted by the community account `smartywu`; the repository README says it hosts the model for easier community download. The host README declares Apache-2.0 and credits the original LaMa authors. This is the host's claim; it is not independently confirmed as the checkpoint's upstream license. The archive contains no separate license file, so checkpoint terms and redistribution provenance still need human review. The LaMa source code has its own [Apache-2.0 license](https://github.com/advimman/lama/blob/786f5936b27fb3dacd2b1ad799e4de968ea697e7/LICENSE), which does not establish the checkpoint's terms. No conversion/export is used.
+
+The tested archive SHA-256 is `F1B358CA24093B93A106183B98A3DEA6E8ED09F3B43EA7251EB2C81E7B4575F6`; the extracted `best.ckpt` SHA-256 is `FCCB7ADFFD53EC0974EE5503C3731C2C2F1E7E07856FD9228CDCC0B46FD5D423`. Acquire and verify the archive and pinned source from the repository root:
 
 ```powershell
-git clone --depth 1 https://github.com/advimman/lama.git .models/lama-source
-& .\.venv\Scripts\python.exe scripts\check_environment.py lama
+Set-Location -LiteralPath 'D:\Vscode Projects\BitterVision'
+New-Item -ItemType Directory -Force .models | Out-Null
+if (-not (Test-Path -LiteralPath '.models\big-lama.zip')) {
+    Invoke-WebRequest -Uri 'https://huggingface.co/smartywu/big-lama/resolve/05cb2be7f8dbe6ca7c6e78f4fc827a4b2baaa4a/big-lama.zip?download=true' -OutFile '.models\big-lama.zip'
+}
+$archiveHash = (Get-FileHash -LiteralPath '.models\big-lama.zip' -Algorithm SHA256).Hash
+if ($archiveHash -ne 'F1B358CA24093B93A106183B98A3DEA6E8ED09F3B43EA7251EB2C81E7B4575F6') { throw "Big-LaMa archive SHA-256 mismatch: $archiveHash" }
+if (-not (Test-Path -LiteralPath '.models\big-lama\models\best.ckpt')) {
+    Expand-Archive -LiteralPath '.models\big-lama.zip' -DestinationPath '.models'
+}
+$checkpointHash = (Get-FileHash -LiteralPath '.models\big-lama\models\best.ckpt' -Algorithm SHA256).Hash
+if ($checkpointHash -ne 'FCCB7ADFFD53EC0974EE5503C3731C2C2F1E7E07856FD9228CDCC0B46FD5D423') { throw "Big-LaMa checkpoint SHA-256 mismatch: $checkpointHash" }
+if (-not (Test-Path -LiteralPath '.models\lama-source\.git')) {
+    git clone https://github.com/advimman/lama.git .models/lama-source
+}
+git -C .models/lama-source checkout 786f5936b27fb3dacd2b1ad799e4de968ea697e7
 ```
 
-See the Task 1.2 evidence in [the phase checklist](docs/PHASETASK.md) for the tested integration status and next action.
+The existing local Python environment already contains the tested PyTorch/CUDA, OpenCV, NumPy, Pillow, OmegaConf, Kornia, and PyTorch Lightning packages; no additional installation is required. Run the synthetic CUDA integration check (it saves no image):
+
+```powershell
+& .\.venv\Scripts\python.exe scripts\check_environment.py inpainting --model-dir .models\big-lama
+```
+
+Obtain two clean local stills with consent from everyone visible for private storage and local processing. Use two different backgrounds or body-mask arrangements. Create and manually review a same-size 8-bit grayscale mask for each image, covering both people and their clothing: white (`255`) replaces pixels and black (`0`) keeps them. Save the files under ignored `outputs\task15\inputs\` or pass other local paths. Do not use an empty-scene reference. No suitable consented images are currently present in the workspace.
+
+Run the two cases at 320- and 512-pixel long-side caps, FP32, with two warm-ups and five measured requests for each case and size:
+
+```powershell
+& .\.venv\Scripts\python.exe scripts\inpaint_experiment.py `
+  --model-dir .models\big-lama `
+  --case room_a .\outputs\task15\inputs\room_a.png .\outputs\task15\inputs\room_a-mask.png `
+  --case room_b .\outputs\task15\inputs\room_b.png .\outputs\task15\inputs\room_b-mask.png `
+  --sizes 320 512 --warmups 2 --repetitions 5
+```
+
+The script resizes the image with area interpolation and the binary mask with nearest-neighbor interpolation, preserves aspect ratio, pads right/bottom to a multiple of 8 using symmetric padding, then crops padding from saved results. Its timed boundary covers resize/preparation, transfer, inference, synchronization, and conversion to CPU output; image writes are outside the interval. It reports per-request times, medians/ranges, framework allocation/reservation, and device-wide `nvidia-smi` samples at 250 ms (shorter memory peaks may be missed). It reports visible compute processes without closing applications. A run saves a log, original source/mask copies, resized source/mask, raw prediction, source-preserving composite, and aligned comparison images under a unique ignored `outputs\task15\run-*` directory.
+
+If the 512-pixel run runs out of memory, preserve its log and run one smaller retry at 384 pixels with `--sizes 384`; do not switch to CPU or make repeated resolution retries. See [the Task 1.5 evidence and outcome](docs/TEST_REPORT.md).
 
 ### Setup sources
 

@@ -289,10 +289,10 @@ AI usage entry (if applicable): AI-007 in docs/AI_DISCLOSURE.md.
 
 ### Task 1.5 — Run the first real inpainting experiment on the RTX 4050
 
-- [ ] Choose a traceable pretrained LaMa/Big-LaMa checkpoint and an inference integration; inspect checkpoint and wrapper provenance/terms separately.
-- [ ] Prove a working inference environment without importing the original research repository's full training stack unnecessarily.
+- [x] Choose a traceable pretrained LaMa/Big-LaMa checkpoint and an inference integration; inspect checkpoint and wrapper provenance/terms separately.
+- [x] Prove a working inference environment without importing the original research repository's full training stack unnecessarily.
 - [ ] Obtain a consented frame containing two people and create a representative mask over their visible bodies for the feasibility experiment.
-- [ ] Verify the mask convention: which pixel value means “replace,” supported shape, numeric type, padding, and resize behavior.
+- [x] Verify the mask convention: which pixel value means “replace,” supported shape, numeric type, padding, and resize behavior.
 - [ ] Run reconstruction with participants already in the source image and without an empty-scene reference.
 - [ ] Compare at least two modest processing sizes, preserving aspect ratio and required padding; begin small enough to avoid consuming the whole GPU budget.
 - [ ] Measure warm-up separately from repeated request-to-result timing; synchronize GPU timing appropriately before interpreting results.
@@ -303,6 +303,21 @@ AI usage entry (if applicable): AI-007 in docs/AI_DISCLOSURE.md.
 - [ ] Record the result honestly if installation, memory, timing, or output quality fails; name the next bounded experiment.
 
 **Done when:** There is an actual measured inpainting result or a documented concrete failure on the demo laptop. Successful Phase 1 experimentation does not yet mean stable video replacement.
+
+**Task 1.5 evidence and open items (November 8, 2026 PHT):**
+
+1. **PASSED — checkpoint/integration selected and provenance recorded.** The upstream instructions link the `smartywu/big-lama` archive at revision `05cb2be7f8dbe6ca7c6e78f4fc827a4b2baaa4a`; the model card's Apache-2.0 claim is recorded separately from the pinned LaMa source code's Apache-2.0 license. The checkpoint is hosted by a community account, has no separate license file in the archive, and needs human terms/provenance review. See `README.md` and `docs/TEST_REPORT.md`.
+2. **PASSED — minimal CUDA inference path.** The adapter imports the pinned generator builder only, safely loads the checkpoint with `weights_only=True`, places model and tensors on `cuda:0`, and completed one synthetic CUDA inference. No legacy requirements or new packages were installed.
+3. **COULD-NOT-RUN — participant input/mask.** No consented stills or reviewed masks were supplied or found. Next: provide two clean stills with consent and a manually reviewed same-size binary mask for each.
+4. **PASSED — preprocessing contract.** White 8-bit mask pixels replace, black pixels are retained; same-size binary masks are checked; aspect-preserving image/mask resize, symmetric right/bottom padding to a multiple of 8, and crop-back are covered by deterministic tests. No source rescaling occurs after inference.
+5. **COULD-NOT-RUN — participant reconstruction.** No real source image was available. Next: run the documented two-case CLI after supplying consented inputs.
+6. **COULD-NOT-RUN — two-size comparison.** The CLI supports the planned 320/512 long-side caps, but no participant cases were available to compare. Next: run both sizes for each supplied case, preserving any OOM result and allowing only the documented 384 retry after a 512 OOM.
+7. **COULD-NOT-RUN — repeated timing.** The runner records load, warm-ups, synchronized per-request samples, median, and range; no approved real-image request-to-result timings exist. Next: run two warm-ups and five measured requests for every case/size.
+8. **COULD-NOT-RUN — experiment memory/application observations.** A preflight `nvidia-smi` snapshot is recorded, but no per-size experiment baseline/peak or active-application sample exists. Next: capture those values in the real run log without closing other GPU applications.
+9. **COULD-NOT-RUN — result quality inspection.** Synthetic output was not used to judge people/background reconstruction. Next: inspect each real source/mask/raw/composite comparison and distinguish mask defects from reconstruction defects.
+10. **COULD-NOT-RUN — private example set.** No participant source, mask, or result has been saved. Next: retain the real comparisons and settings under ignored `outputs/task15/` and reference their run directory in the report.
+11. **COULD-NOT-RUN — second representative scene.** No participant cases were supplied. Next: include two distinct background/body-mask cases in that same measured run.
+12. **PENDING — feasibility outcome.** The synthetic CUDA integration works, so there is no observed installation, allocation, timing, or quality failure to report as the experiment outcome. The real feasibility result remains pending. Next: supply the two consented image/mask pairs and run the bounded CLI; if that run fails, retain its concrete error and use only the planned recovery.
 
 ### Task 1.6 — Define test data and the first hug rule
 
