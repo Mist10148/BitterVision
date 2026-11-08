@@ -1,6 +1,6 @@
 # Technical Notes
 
-These definitions remain subject to calibration. Task 2.1 perception/tracking and Task 2.2 current hug evidence are implemented. Temporal confirmation and release remain specifications for Task 2.3.
+These definitions remain subject to calibration. Tasks 2.1–2.3 implement perception/tracking, current hug evidence, and timestamp-based confirmation/release. Covering and reconstruction integration remain later tasks.
 
 ## Task 2.1 — Perception and tracking contract
 
@@ -60,9 +60,44 @@ Combined status is `fail` if any valid cue fails, `pass` only if both participan
 
 `--hug-evidence` enables tracking and adds a bounded explanation panel below the existing diagnostic. Its three-person model capacity yields at most three pair rows. Display fitting happens after source-aligned drawing; no inference coordinates change. Ordinary and tracking-only modes retain their prior behavior. Automated checks cover geometry/history and mocked integration; real clips, false-positive analysis, calibration, and human review remain pending.
 
+## Task 2.3 — Timed interaction contract
+
+`scripts/interaction.py` provides `InteractionConfig`, `InteractionState`, `ConfirmationEvent`, `InteractionResult`, and `InteractionMachine.update(tracking, evidence, *, enabled, reset=False)` / `reset()`. Results preserve frame metadata and expose state, active pair, qualifying duration, normalized progress, identity trust, reason, interaction generation, and an optional one-shot confirmation event. This module performs no rendering, masking, or reconstruction.
+
+### Provisional, uncalibrated timing defaults
+
+| Config field | Default | Meaning |
+| --- | --- | --- |
+| `confirmation_duration` | 1.5 seconds | Observed same-pair passing time required to confirm. |
+| `max_observation_gap` | 0.2 seconds | Largest adjacent observation interval eligible to contribute candidate time. |
+| `unavailable_tolerance` | 0.2 seconds | Maximum candidate pause or confirmed-state hold with unavailable cues and trusted identities. |
+| `release_delay` | 0.5 seconds | Continuous adverse-evidence time before the confirmed interaction ends. Includes the hold. |
+
+Durations must be finite and positive. Inclusive boundaries use a 1e-9-second floating-point tolerance. A qualifying interval contributes its actual elapsed read time, never a fixed frame count or a capped contribution from a longer unseen gap.
+
+### Selection, confirmation, and release
+
+The machine begins disabled. When enabled and idle, exactly one current passing pair with both identities reliably `matched` starts a candidate at zero time. Multiple passing pairs leave it idle with an ambiguity explanation. Current torso geometry and shoulder/hip confidence are checked independently of evidence status; lost summaries and newly assigned tracks do not establish trusted identity.
+
+An existing candidate is retained while its own evidence passes, even if another pair also passes. Consecutive passing observations with gaps <=0.2 seconds add elapsed time. A longer gap, failed cue, missing/ambiguous identity, or expired unavailable-evidence pause invalidates the candidate. The current frame may then start a fresh candidate under the idle selection rule; timing never transfers between pairs. Unavailable cues with trusted identities pause for at most 0.2 seconds, measured from the first unavailable observation. Paused observations and the first passing observation after a pause add no time. Reaching 1.5 observed seconds locks the pair and emits one `ConfirmationEvent`; later confirmed frames and recovery do not repeat it.
+
+Confirmed interactions retain their pair while another pair passes. Failed cues or missing/ambiguous identity enter `RELEASING` immediately. Missing identity exposes `identity_trusted=False` immediately, including while the locked pair is retained for release. Unavailable cues with trusted identities can hold `CONFIRMED` for at most 0.2 seconds, then enter `RELEASING`; unavailable evidence never promotes an already releasing interaction. Release expires 0.5 seconds after the first adverse observation, not 0.5 seconds after the hold ends. Valid passing evidence from the same trusted pair before expiry restores `CONFIRMED` with no new event.
+
+For confirmed/releasing updates separated by more than 0.2 seconds, uncertainty starts at the previous update timestamp (or an already earlier adverse timestamp). If that uncertainty reaches the release delay, the old interaction expires before current evidence can recover it. Otherwise valid current evidence may restore the same lock. Release expiry returns to idle, clears timing/pair state, and skips selection on that frame; a subsequent candidate must start from zero.
+
+### Invalidation and integration
+
+Tracking/evidence metadata must match. Frame IDs/read timestamps must strictly increase. Evidence pairs must be canonical, unique positive ID tuples; passing pairs must contain three measured passing cues. Invalid inputs and duplicate observation IDs are rejected before any state mutation.
+
+Interaction generations increase when a candidate starts or state is invalidated by reset, mode-off, scene/source-coordinate changes, candidate termination, or release expiry. One update can terminate a candidate and start another, advancing the generation twice; values are monotonic tokens, not event counts. Repeated disabled updates do not repeatedly invalidate. Explicit update reset and scene changes skip candidate selection and return to idle/disabled according to mode. `reset()` also clears the ordering baseline while preserving the generation counter and current mode.
+
+`--interaction` automatically enables tracking/evidence and starts interaction mode enabled. Keys d/r apply toggle/reset on the next processed frame; both reset the evidence calculator so pre-control movement history cannot immediately qualify. The tracker retains its IDs. The diagnostic displays state, pair, observed progress, identity trust, generation, and reason; confirmation logging is once per event with pair and frame/read-time reference. Existing scenarios, timing, cleanup, and consent-gated still capture are retained. Plain, tracking-only, and evidence-only modes remain independent of this state machine.
+
+Automated tests use synthetic observations and mocked capture/model inputs, including the real tracker/evidence/state-machine pipeline. Real participant trials, calibration, and human review remain pending. The identity-trusted flag is current association information; a retained locked pair never authorizes rendering stale masks.
+
 #### Initial rule and feature contract
 
-This is a **provisional rule with implemented geometry/movement cues, not a validated or confirming detector**. Temporal persistence/release below remains future Task 2.3 work. It targets two people visible in a stationary camera view, with shoulders, hips and at least one relevant arm sufficiently visible. Crowds, strongly obscured bodies, moving cameras, and people at substantially different depths are outside the initial supported scope.
+This is a **provisional rule with implemented geometry/movement and timed confirmation, not a validated detector**. It targets two people visible in a stationary camera view, with shoulders, hips and at least one relevant arm sufficiently visible. Crowds, strongly obscured bodies, moving cameras, and people at substantially different depths are outside the initial supported scope.
 
 - Each observation supplies a stable track ID, monotonic timestamp in seconds, source width and height, and MediaPipe image landmarks: left/right shoulders (11/12), elbows (13/14), wrists (15/16), and hips (23/24), including visibility. Both tracks must refer to the same source frame. Result-array positions are not track IDs.
 - A landmark is usable only if its coordinates and visibility are finite and visibility is at least **0.5**. Convert normalized `(x, y)` to source pixels `(x × width, y × height)` before measuring Euclidean distances. Missing, invalid, or low-visibility landmarks are unavailable, not positive evidence.

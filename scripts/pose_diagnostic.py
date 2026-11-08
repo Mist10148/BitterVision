@@ -16,10 +16,12 @@ try:
     from .preview import _camera_index, _error, _open_camera
     from .perception import FrameMetadata, ParticipantTracker, adapt_result
     from .hug_evidence import HugEvidenceCalculator
+    from .interaction import InteractionMachine
 except ImportError:
     from preview import _camera_index, _error, _open_camera
     from perception import FrameMetadata, ParticipantTracker, adapt_result
     from hug_evidence import HugEvidenceCalculator
+    from interaction import InteractionMachine
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -290,6 +292,27 @@ def _append_evidence_panel(cv2, np, dashboard, evidence, tracking):
     return np.vstack((dashboard, panel))
 
 
+def _append_interaction_panel(cv2, np, dashboard, interaction, tracking):
+    if interaction.metadata != tracking.metadata:
+        raise ValueError("Interaction does not belong to the displayed tracking frame")
+    pair = "/".join(map(str, interaction.active_pair)) if interaction.active_pair else "none"
+    lines = [
+        f"INTERACTION {interaction.state.value} | pair={pair} | identity trusted={interaction.identity_trusted}",
+        f"Observed qualifying={interaction.qualifying_duration:.3f}s progress={interaction.progress:.0%} | generation={interaction.interaction_generation}",
+        f"{interaction.reason} | d toggles mode, r resets (next frame)",
+    ]
+    width = dashboard.shape[1]
+    panel = np.zeros((76, width, 3), dtype=np.uint8)
+    for index, original in enumerate(lines):
+        line, limit = original, len(original)
+        while cv2.getTextSize(line, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)[0][0] > width - 16 and limit > 5:
+            limit -= 1
+            line = textwrap.shorten(original, width=limit, placeholder="...")
+        cv2.putText(panel, line, (8, 22 + index * 20), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.45, (255, 255, 255), 1, cv2.LINE_AA)
+    return np.vstack((dashboard, panel))
+
+
 class _Interval:
     def __init__(self, name, expected):
         self.name = name
@@ -345,7 +368,8 @@ def _save_still(cv2, dashboard, sequence, run_id):
     print(f"Saved consented annotated still: {path}")
 
 
-def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, tracking=False, hug_evidence=False):
+def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, tracking=False,
+                   hug_evidence=False, interaction=False):
     clock_ns = clock_ns or time.perf_counter_ns
     model_path = MODEL_PATHS[model_name]
     landmarker = None
@@ -356,8 +380,11 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
     active_interval = None
     start_ns = None
     previous_timestamp_ms = None
-    tracker = ParticipantTracker() if tracking or hug_evidence else None
-    evidence_calculator = HugEvidenceCalculator() if hug_evidence else None
+    tracker = ParticipantTracker() if tracking or hug_evidence or interaction else None
+    evidence_calculator = HugEvidenceCalculator() if hug_evidence or interaction else None
+    interaction_machine = InteractionMachine() if interaction else None
+    interaction_enabled = True
+    pending_reset = False
     last_dashboard = None
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
 
@@ -426,6 +453,16 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
             if evidence_calculator is not None:
                 evidence = evidence_calculator.update(tracked)
                 dashboard = _append_evidence_panel(cv2, np, dashboard, evidence, tracked)
+                if interaction_machine is not None:
+                    interaction_result = interaction_machine.update(
+                        tracked, evidence, enabled=interaction_enabled, reset=pending_reset)
+                    pending_reset = False
+                    dashboard = _append_interaction_panel(cv2, np, dashboard, interaction_result, tracked)
+                    event = interaction_result.confirmation_event
+                    if event is not None:
+                        print(f"CONFIRMATION pair={event.pair[0]}/{event.pair[1]} frame={event.metadata.frame_id} "
+                              f"app_read=+{event.metadata.timestamp - start_ns / 1e9:.3f}s "
+                              f"generation={event.interaction_generation}")
             cv2.imshow(window, _fit_dashboard(cv2, dashboard))
             key = cv2.waitKey(1) & 0xFF
             window_visible = cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) >= 1
@@ -449,6 +486,12 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                     _save_still(cv2, last_dashboard, sequence, run_id)
                 else:
                     print("Still not saved: restart with --save-stills after obtaining consent from everyone visible.")
+            elif interaction_machine is not None and key in (ord("d"), ord("r")):
+                if key == ord("d"):
+                    interaction_enabled = not interaction_enabled
+                else:
+                    pending_reset = True
+                evidence_calculator.reset()
 
             if key == ord("q") or not window_visible:
                 break
@@ -491,6 +534,7 @@ def main(argv=None):
     parser.add_argument("--save-stills", action="store_true", help="enable the s key to save consented annotated stills privately")
     parser.add_argument("--tracking", action="store_true", help="show conservative persistent IDs and uncertain associations")
     parser.add_argument("--hug-evidence", action="store_true", help="show per-pair hug cues (enables tracking; no confirmation)")
+    parser.add_argument("--interaction", action="store_true", help="show timed hug states (enables tracking/evidence; d toggles, r resets)")
     args = parser.parse_args(argv)
     try:
         import cv2
@@ -500,7 +544,7 @@ def main(argv=None):
         _error(args.index, f"vision package import failed: {exc}", "Use the project .venv interpreter and install the documented requirements.")
         return 1
     return run_diagnostic(args.index, args.model, args.save_stills, cv2, mp, np,
-                          tracking=args.tracking, hug_evidence=args.hug_evidence)
+                          tracking=args.tracking, hug_evidence=args.hug_evidence, interaction=args.interaction)
 
 
 if __name__ == "__main__":

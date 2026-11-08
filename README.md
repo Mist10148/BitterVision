@@ -155,6 +155,22 @@ Defaults are torso distance <=1.5 mean torso lengths, wrist/forearm-to-other-tor
 
 A passing row means current supporting evidence, not a confirmed hug. Persistence timers and pair locking belong to Task 2.3. No cover or reconstruction is triggered. Existing keys, interval timing, and consent-gated still capture are retained; this flag does not enable saving. Omit it to retain the ordinary/tracking-only diagnostic. Real-clip comparison, calibration, and live validation remain pending. See [technical definitions](docs/TECHNICAL.md) and [test evidence](docs/TEST_REPORT.md).
 
+### Timed interaction diagnostic (Task 2.3)
+
+Run the timestamp-based state machine with tracking and hug evidence enabled automatically:
+
+```powershell
+& .\.venv\Scripts\python.exe scripts\pose_diagnostic.py --index 0 --model lite --interaction
+```
+
+Interaction mode starts enabled. Press **d** to toggle it or **r** to reset; each action applies to the next processed frame and clears movement-evidence history. Existing scenario keys 1–6, 0, s, and q retain their behavior. Saving still requires `--save-stills` and consent; the interaction flag enables no recording or automatic saving.
+
+The added panel shows `DISABLED`, `IDLE`, `CANDIDATE`, `CONFIRMED`, or `RELEASING`, the active pair, observed qualifying duration/progress, identity trust, generation, and transition reason. A confirmation prints once with pair IDs and frame/read-time reference. Multiple passing pairs leave an idle machine waiting for one pair; an existing candidate and confirmed pair retain their identities.
+
+Provisional defaults are 1.5 seconds of observed qualifying evidence, a maximum 0.2-second observation gap, a 0.2-second unavailable-evidence tolerance, and a 0.5-second release delay. Missing time does not accumulate candidate duration. Reset, mode-off, scene changes, and completed release invalidate old interaction generations. Identity uncertainty is exposed immediately; no stale masks are supplied. See [the full timing contract](docs/TECHNICAL.md).
+
+These thresholds remain **uncalibrated**. Automated checks do not establish real hug accuracy. This diagnostic produces states/events only; covering and reconstruction are later tasks. Omit `--interaction` to retain the previous diagnostic modes. Live participant validation and human review remain pending.
+
 ### LaMa checkpoint and inpainting experiment (Task 1.5)
 
 The Task 1.2 import probe failed on November 6, 2026 with `ModuleNotFoundError: No module named 'albumentations'`. Its `bin/predict.py` also explicitly selects CPU and imports the research prediction/training-data stack. Task 1.5 instead loads only the upstream FFC generator architecture from the pinned source checkout and the generator weights from the checkpoint. This uses the existing `.venv` packages and does not install the legacy LaMa requirements or a second OpenCV provider. The old import failure remains in the [Task 1.2 checklist evidence](docs/PHASETASK.md).

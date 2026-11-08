@@ -1,0 +1,229 @@
+"""Timestamp-based hug confirmation; no rendering effect or reconstruction work."""
+
+from dataclasses import dataclass
+from enum import Enum
+import math
+
+try:
+    from .perception import FrameMetadata, TrackingResult
+    from .hug_evidence import EvidenceResult
+except ImportError:
+    from perception import FrameMetadata, TrackingResult
+    from hug_evidence import EvidenceResult
+
+
+EPSILON = 1e-9
+
+
+class InteractionState(str, Enum):
+    DISABLED = "DISABLED"
+    IDLE = "IDLE"
+    CANDIDATE = "CANDIDATE"
+    CONFIRMED = "CONFIRMED"
+    RELEASING = "RELEASING"
+
+
+@dataclass(frozen=True)
+class InteractionConfig:
+    confirmation_duration: float = 1.5
+    max_observation_gap: float = 0.2
+    unavailable_tolerance: float = 0.2
+    release_delay: float = 0.5
+
+    def __post_init__(self):
+        if any(not math.isfinite(value) or value <= 0 for value in vars(self).values()):
+            raise ValueError("Interaction durations must be finite and positive")
+
+
+@dataclass(frozen=True)
+class ConfirmationEvent:
+    pair: tuple[int, int]
+    metadata: FrameMetadata
+    interaction_generation: int
+
+
+@dataclass(frozen=True)
+class InteractionResult:
+    metadata: FrameMetadata
+    state: InteractionState
+    active_pair: tuple[int, int] | None
+    qualifying_duration: float
+    progress: float
+    identity_trusted: bool
+    reason: str
+    interaction_generation: int
+    confirmation_event: ConfirmationEvent | None = None
+
+
+def _trusted(observation):
+    if (observation.status != "matched" or observation.torso_center is None
+            or observation.torso_length is None or len(observation.landmarks) != 33):
+        return False
+    if not math.isfinite(observation.torso_length) or observation.torso_length < 1:
+        return False
+    if not all(math.isfinite(value) for value in observation.torso_center):
+        return False
+    for index in (11, 12, 23, 24):
+        point = observation.landmarks[index]
+        if (not all(math.isfinite(value) for value in (point.x, point.y, point.visibility))
+                or not 0.5 <= point.visibility <= 1):
+            return False
+        if point.presence is not None and (not math.isfinite(point.presence) or not 0.5 <= point.presence <= 1):
+            return False
+    return True
+
+
+class InteractionMachine:
+    def __init__(self, config: InteractionConfig | None = None):
+        self.config = config or InteractionConfig()
+        self._generation = 0
+        self._previous: FrameMetadata | None = None
+        self._enabled = False
+        self._clear(False)
+
+    def _clear(self, enabled):
+        self._enabled = enabled
+        self._state = InteractionState.IDLE if enabled else InteractionState.DISABLED
+        self._pair = None
+        self._duration = 0.0
+        self._adverse_since = None
+        self._previous_passed = False
+
+    def _invalidate(self, enabled):
+        self._generation += 1
+        self._clear(enabled)
+
+    def reset(self):
+        """Invalidate work and ordering baseline, preserving monotonic generations."""
+        self._invalidate(self._enabled)
+        self._previous = None
+
+    def _validate(self, tracking, evidence):
+        metadata = tracking.metadata
+        if metadata != evidence.metadata:
+            raise ValueError("Tracking and evidence metadata must match")
+        if self._previous and (metadata.frame_id <= self._previous.frame_id
+                               or metadata.timestamp <= self._previous.timestamp):
+            raise ValueError("Interaction frame IDs and timestamps must strictly increase")
+        observations = {}
+        for observation in tracking.observations:
+            identity = observation.track_id
+            if identity is not None:
+                if identity in observations:
+                    raise ValueError("Duplicate observation track IDs")
+                observations[identity] = observation
+        pairs = {}
+        statuses = {"pass", "fail", "unavailable"}
+        for pair in evidence.pairs:
+            key = pair.pair
+            if (len(key) != 2 or any(type(identity) is not int or identity < 1 for identity in key)
+                    or key[0] >= key[1] or key in pairs):
+                raise ValueError("Evidence pairs must be canonical, unique positive track IDs")
+            cues = (pair.proximity, pair.arm, pair.movement)
+            if pair.status not in statuses or any(cue.status not in statuses for cue in cues):
+                raise ValueError("Invalid evidence status")
+            if any(cue.value is not None and not math.isfinite(cue.value) for cue in cues):
+                raise ValueError("Evidence values must be finite when supplied")
+            if pair.status == "pass" and any(cue.status != "pass" or cue.value is None for cue in cues):
+                raise ValueError("Passing pair must have three measured passing cues")
+            pairs[key] = pair
+        trusted_ids = {identity for identity, observation in observations.items() if _trusted(observation)}
+        return pairs, trusted_ids
+
+    def _select(self, pairs, trusted_ids):
+        passing = [key for key, pair in pairs.items()
+                   if pair.status == "pass" and set(key) <= trusted_ids]
+        if len(passing) != 1:
+            return "Multiple passing pairs; waiting for one pair" if passing else "Searching for one passing pair"
+        self._generation += 1
+        self._pair = passing[0]
+        self._state = InteractionState.CANDIDATE
+        self._previous_passed = True
+        return "Candidate started; observed qualifying time is zero"
+
+    def _finish(self, metadata, trusted_ids, reason, event=None):
+        self._previous = metadata
+        trusted = self._pair is not None and set(self._pair) <= trusted_ids
+        return InteractionResult(metadata, self._state, self._pair, self._duration,
+                                 min(1.0, self._duration / self.config.confirmation_duration),
+                                 trusted, reason, self._generation, event)
+
+    def update(self, tracking: TrackingResult, evidence: EvidenceResult, *, enabled: bool,
+               reset: bool = False) -> InteractionResult:
+        pairs, trusted_ids = self._validate(tracking, evidence)
+        metadata, previous = tracking.metadata, self._previous
+        now = metadata.timestamp
+        config = self.config
+        scene_changed = previous is not None and (
+            metadata.scene_generation, metadata.width, metadata.height, metadata.transform
+        ) != (previous.scene_generation, previous.width, previous.height, previous.transform)
+        if reset or scene_changed:
+            self._invalidate(enabled)
+            return self._finish(metadata, trusted_ids, "Explicit reset" if reset else "Scene coordinates changed")
+        if not enabled:
+            if self._enabled:
+                self._invalidate(False)
+            return self._finish(metadata, trusted_ids, "Interaction mode disabled")
+        if not self._enabled:
+            self._clear(True)
+        if self._state == InteractionState.IDLE:
+            return self._finish(metadata, trusted_ids, self._select(pairs, trusted_ids))
+
+        gap = now - previous.timestamp
+        trusted = set(self._pair) <= trusted_ids
+        pair = pairs.get(self._pair)
+        status = pair.status if pair is not None else "unavailable"
+        passing = trusted and status == "pass"
+
+        if self._state == InteractionState.CANDIDATE:
+            expired_pause = (self._adverse_since is not None
+                             and now - self._adverse_since > config.unavailable_tolerance + EPSILON)
+            invalid_reason = None
+            if gap > config.max_observation_gap + EPSILON:
+                invalid_reason = "Candidate observation gap exceeded limit"
+            elif not trusted:
+                invalid_reason = "Candidate identity missing or ambiguous"
+            elif status == "fail":
+                invalid_reason = "Candidate evidence failed"
+            elif expired_pause:
+                invalid_reason = "Candidate unavailable-evidence tolerance exceeded"
+            if invalid_reason:
+                self._invalidate(True)
+                selection = self._select(pairs, trusted_ids)
+                return self._finish(metadata, trusted_ids, f"{invalid_reason}; {selection}")
+            if not passing:
+                if self._adverse_since is None:
+                    self._adverse_since = now
+                self._previous_passed = False
+                return self._finish(metadata, trusted_ids, "Candidate paused; unavailable evidence adds no time")
+            if self._previous_passed:
+                self._duration += gap
+            self._previous_passed = True
+            self._adverse_since = None
+            if self._duration + EPSILON >= config.confirmation_duration:
+                self._duration = config.confirmation_duration
+                self._state = InteractionState.CONFIRMED
+                event = ConfirmationEvent(self._pair, metadata, self._generation)
+                return self._finish(metadata, trusted_ids, "Hug confirmed from observed qualifying time", event)
+            return self._finish(metadata, trusted_ids, "Accumulating observed same-pair evidence")
+
+        # Confirmed/releasing pair remains locked; interruption and recovery do not re-emit events.
+        if gap > config.max_observation_gap + EPSILON and self._adverse_since is None:
+            self._adverse_since = previous.timestamp
+        if self._adverse_since is not None and now - self._adverse_since + EPSILON >= config.release_delay:
+            self._invalidate(True)
+            return self._finish(metadata, trusted_ids, "Release delay expired; interaction ended")
+        if passing:
+            self._adverse_since = None
+            self._state = InteractionState.CONFIRMED
+            return self._finish(metadata, trusted_ids, "Locked pair confirmed; same-pair evidence valid")
+        if self._adverse_since is None:
+            self._adverse_since = now
+        if (not trusted or status == "fail"
+                or now - self._adverse_since > config.unavailable_tolerance + EPSILON):
+            self._state = InteractionState.RELEASING
+            reason = "Locked identity uncertain" if not trusted else "Locked pair evidence failed or hold expired"
+        else:
+            # Once release has begun, unavailable evidence does not promote the state.
+            reason = "Unavailable evidence; bounded hold, no positive evidence added"
+        return self._finish(metadata, trusted_ids, reason)

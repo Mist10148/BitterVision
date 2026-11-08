@@ -175,3 +175,39 @@ Used the existing local Python 3.12.10 test environment documented under Task 2.
 ### Remaining validation
 
 Run the README hug-evidence diagnostic in the configured demo environment and compare cues against the reserved positive/negative recordings before tuning. Document actual false positives, unavailable intervals, pose/mask failures, and unsupported depth/overlap cases. A stable close interaction with an arm near another torso may still pass these heuristics; real hug accuracy has not been established. All thresholds remain provisional. Human review, Phase 1 feasibility trials, and Task 2.1 live-validation gaps remain open. Task 2.3 will add sustained timing/confirmation separately.
+
+## Task 2.3 — Hug timing, confirmation, and release
+
+**Date (PHT):** November 9, 2026
+
+**Status:** User-approved coding scope complete; live calibration and human review pending
+
+**Human reviewer / operator:** Pending
+
+### Implemented behavior
+
+`scripts/interaction.py` adds typed configuration, state, confirmation-event, and interaction-result records. The state machine consumes matching tracking/evidence frames, uses actual read timestamps, waits for one passing pair when idle, and accumulates only observed same-pair qualifying time. Candidates pause without adding unavailable time, restart after long gaps or identity loss, and never combine evidence from different pairs. Confirmation locks the pair and emits one event; recovery from release does not emit another. Release uses one adverse-evidence clock, including any trusted-state hold. Current identity uncertainty is exposed independently of the retained lock.
+
+Interaction generations increase on candidate starts and invalidation. Reset, mode-off, scene changes, and termination prevent old interaction work from remaining current. Invalid ordering/metadata, duplicate IDs/pairs, and malformed passing evidence are rejected before mutation. See `docs/TECHNICAL.md` for the exact state and timing contract, including gap handling and inclusive boundaries.
+
+`--interaction` enables tracking/evidence automatically, starts interaction mode enabled, and adds a bounded state/progress panel. Keys d/r toggle/reset on the next processed frame and clear evidence history. Confirmation logging includes pair, frame/read-time reference, and generation. Existing modes, scenario intervals, timing, cleanup, and consent-gated still capture remain supported. No cover, reconstruction request, cache, recording, or automatic still save was added.
+
+### Verification environment and results
+
+Used the existing Python 3.12.10 test environment. No packages were installed and no dependency files changed. The existing inpainting preprocessing tests use the local CPU-only PyTorch build documented under Task 2.1. No webcam, real MediaPipe inference, participant media, CUDA check, or live calibration was performed.
+
+| Check | Result | Evidence boundary |
+| --- | --- | --- |
+| `& .\.venv\Scripts\python.exe -m unittest discover -s tests -v` | PASSED — 96 tests | 30 new state-machine/pipeline/diagnostic tests plus 66 existing tests; synthetic observations and mocked capture/model only. |
+| State and timing scenarios | PASSED | All five states, single/multiple-pair selection, candidate retention, locked-pair behavior, timestamp boundaries, irregular intervals, long gaps, unavailable pauses, failed cues, identity uncertainty, pair changes, one-shot events, release/recovery/expiry, mode/reset/scene changes, monotonic generations, and rejection without mutation. |
+| Actual tracker/evidence/machine pipeline | PASSED | Synthetic stationary pair warms up movement history and confirms at 2.0 seconds: 0.5-second evidence warm-up plus 1.5 observed qualifying seconds. Exactly one event is emitted through the remainder of the sequence. This is not an end-to-end latency measurement or real hug test. |
+| Mocked diagnostic integration | PASSED | Flag propagation, automatic perception/evidence enablement, bounded panel labels, stale-frame rejection, next-frame d/r behavior, evidence history reset, once-only confirmation logging, scenario reporting, consent-gated explicit still saving, and model/camera cleanup. Existing plain/tracking/evidence tests also pass. |
+| `& .\.venv\Scripts\python.exe scripts\pose_diagnostic.py --help` | PASSED | Includes `--interaction` and existing options. |
+| `& .\.venv\Scripts\python.exe -m scripts.pose_diagnostic --help` | PASSED | Package invocation supported. |
+| `& .\.venv\Scripts\python.exe -m py_compile scripts\interaction.py scripts\pose_diagnostic.py tests\test_interaction.py` | PASSED | New and modified Python files compile. |
+| `git diff --check` and new-file whitespace scan | PASSED | No whitespace errors or merge markers in new implementation/tests. |
+| Live participant timing/calibration and human review | NOT RUN | Confirmation 1.5 seconds, maximum gap 0.2 seconds, unavailable tolerance 0.2 seconds, and release 0.5 seconds remain provisional and uncalibrated. |
+
+### Remaining validation
+
+Run the interaction diagnostic in the demo environment with the reserved consented hug/negative recordings or staged participants. Measure actual confirmation delays, identity losses, unavailable periods, and release behavior before changing thresholds. The state machine cannot repair false-positive evidence or unvalidated multi-person perception. Phase 1 feasibility, Task 2.1 live tracking trials, Task 2.2 false-positive analysis, and human review remain open. Tasks 2.4/2.6 will connect visual covering and asynchronous reconstruction separately.

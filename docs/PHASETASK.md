@@ -398,18 +398,20 @@ Definition evidence: [Technical notes](TECHNICAL.md) contain the initial rule, w
 
 ### Task 2.3 — Implement timing, confirmation, and release states
 
-- [ ] Implement `DISABLED`, `IDLE`, `CANDIDATE`, `CONFIRMED`, and `RELEASING` behavior as specified in the PRD.
-- [ ] Accumulate qualifying elapsed time from timestamps rather than frame counts.
-- [ ] Bound timing contributions across dropped frames so unobserved long gaps do not count as a sustained hug.
-- [ ] Pause or reset candidate timing according to calibrated missing-evidence tolerance; do not add missing intervals as positive evidence.
-- [ ] Reset the candidate when its pair changes; evidence from multiple pairs must never combine.
-- [ ] Confirm only after the configured duration; emit one event for an ongoing interaction rather than repeated confirmations every frame.
-- [ ] Lock the confirmed pair while allowing only a short, documented trusted-state hold during occlusion.
-- [ ] Apply a separately calibrated release delay on separation or prolonged tracking loss.
-- [ ] Ensure mode-off and explicit reset return to the correct baseline and invalidate the active interaction.
-- [ ] Add deterministic tests for irregular timestamps, brief/long gaps, pair changes, repeated confirmations, release, and reset.
+- [x] Implement `DISABLED`, `IDLE`, `CANDIDATE`, `CONFIRMED`, and `RELEASING` behavior as specified in the PRD. Covering/reconstruction side effects remain Tasks 2.4/2.6.
+- [x] Accumulate qualifying elapsed time from timestamps rather than frame counts.
+- [x] Bound timing contributions across dropped frames so unobserved long gaps do not count as a sustained hug.
+- [x] Pause or reset candidate timing using a configurable missing-evidence tolerance; do not add missing intervals as positive evidence. Coding verified with provisional 0.2 seconds; real calibration remains pending.
+- [x] Reset the candidate when its pair changes; evidence from multiple pairs must never combine.
+- [x] Confirm only after the configured duration; emit one event for an ongoing interaction rather than repeated confirmations every frame.
+- [x] Lock the confirmed pair while allowing only a short, documented trusted-state hold during occlusion.
+- [x] Apply a separately configurable release delay on separation or prolonged tracking loss. Coding verified with provisional 0.5 seconds; real calibration remains pending.
+- [x] Ensure mode-off and explicit reset return to the correct baseline and invalidate the active interaction.
+- [x] Add deterministic tests for irregular timestamps, brief/long gaps, pair changes, repeated confirmations, release, and reset.
 
 **Done when:** State changes are reproducible and do not depend on the laptop maintaining a particular frame rate.
+
+**Task 2.3 coding evidence — November 9, 2026 (PHT):** User-approved coding scope implemented in `scripts/interaction.py` with opt-in `--interaction` integration, next-frame d/r controls, bounded state/progress panel, and one-shot confirmation logging. Idle selection waits for one passing pair; observed-time candidates and confirmed pair locks do not transfer identity or timing. Generations invalidate obsolete interactions on termination/reset/mode/scene changes. `tests/test_interaction.py` adds 30 deterministic state/timing and synthetic/mocked integration checks; full-suite and CLI/compile results are in `docs/TEST_REPORT.md`. Defaults remain provisional and uncalibrated. Human review, real recordings, live participant trials, Phase 1/Task 2.1 validation gaps, and Task 2.2 false-positive analysis remain pending. No cover, reconstruction, or cache was added. AI usage: AI-012.
 
 ### Task 2.4 — Build the selected-participant mask and immediate cover
 
