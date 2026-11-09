@@ -433,18 +433,20 @@ Definition evidence: [Technical notes](TECHNICAL.md) contain the initial rule, w
 
 ### Task 2.5 — Build the initial operator interface
 
-- [ ] Display original and filtered panels with equal scale and persistent labels.
-- [ ] Compare the same source frame in both panels; do not disguise temporal mismatch with an unrelated newer original frame.
-- [ ] Add Single Defense Mode enable/disable, reset, sensitivity, and exit controls.
-- [ ] Provide keyboard access and visible shortcut instructions, including an alternative to slider-only sensitivity adjustment.
-- [ ] Restrict sensitivity to tested, explainable parameters without bypassing confidence safeguards.
-- [ ] Show disabled, searching, candidate progress, confirmed/covering, and tracking-uncertain states as readable text.
-- [ ] Add an optional debug display for landmarks, masks, track IDs, and candidate duration.
-- [ ] Measure processed-frame updates and confirmation-to-cover delay separately from raw capture/redraw FPS.
-- [ ] Test control changes while people are moving, while a candidate is active, and immediately after confirmation.
+- [x] Display original and filtered panels with equal scale and persistent labels.
+- [x] Compare the same source frame in both panels; do not disguise temporal mismatch with an unrelated newer original frame.
+- [x] Add Single Defense Mode enable/disable, reset, sensitivity, and exit controls.
+- [x] Provide keyboard access and visible shortcut instructions, including an alternative to slider-only sensitivity adjustment.
+- [x] Restrict sensitivity to tested, explainable parameters without bypassing confidence safeguards. Synthetic threshold checks only; live preset calibration remains pending.
+- [x] Show disabled, searching, candidate progress, confirmed/covering, and tracking-uncertain states as readable text.
+- [x] Add an optional debug display for landmarks, masks, track IDs, and candidate duration.
+- [x] Measure processed-frame updates and confirmation-to-cover delay separately from raw capture/redraw FPS. Instrumentation/deterministic clocks verified; laptop measurements pending.
+- [ ] Test control changes while people are moving, while a candidate is active, and immediately after confirmation. Moving synthetic masks and mocked controls passed; live participants remain pending.
 - [ ] Verify clean exit/restart, readable contrast, and status distinctions that do not depend solely on color.
 
 **Done when:** Another team member can operate the working detection/cover prototype using the displayed controls.
+
+**Task 2.5 coding evidence — November 9, 2026 (PHT):** Coding complete; live operator validation, calibration, and human review pending. Opt-in `--operator` adds aligned comparison images, explicit statuses/help, Single Defense Mode/reset controls, three provisional geometry presets with trackbar/keyboard synchronization, optional separate debug, and bounded application timing. All 129 tests passed, including 16 new preset/control/render/timing/integration checks. Direct/package help, compilation, whitespace checks, and synthetic visual inspection passed. No dependency was added or webcam/model inference run. Live moving-participant controls, native trackbar usability, actual hardware latency, clean physical restart, and another teammate's operating trial remain open; see `docs/TEST_REPORT.md`. The two unchecked items retain these live requirements. AI usage: AI-014.
 
 ### Task 2.6 — Connect an early asynchronous reconstruction worker
 

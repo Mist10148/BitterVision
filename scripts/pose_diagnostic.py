@@ -18,12 +18,14 @@ try:
     from .hug_evidence import HugEvidenceCalculator
     from .interaction import InteractionMachine
     from .cover import apply_cover
+    from .operator_ui import OperatorControls, OperatorTiming, TRACKBAR, render_operator
 except ImportError:
     from preview import _camera_index, _error, _open_camera
     from perception import FrameMetadata, ParticipantTracker, adapt_result
     from hug_evidence import HugEvidenceCalculator
     from interaction import InteractionMachine
     from cover import apply_cover
+    from operator_ui import OperatorControls, OperatorTiming, TRACKBAR, render_operator
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -388,12 +390,16 @@ def _save_still(cv2, dashboard, sequence, run_id):
 
 
 def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, tracking=False,
-                   hug_evidence=False, interaction=False, cover=False):
+                   hug_evidence=False, interaction=False, cover=False, operator=False):
     clock_ns = clock_ns or time.perf_counter_ns
     model_path = MODEL_PATHS[model_name]
     landmarker = None
     capture = None
     window_created = False
+    debug_created = False
+    controls = OperatorControls() if operator else None
+    timing = OperatorTiming() if operator else None
+    cover = cover or operator
     status = 0
     sequence = 0
     active_interval = None
@@ -425,9 +431,12 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
         if capture is None:
             return 1
 
-        window = f"BitterVision pose diagnostic - camera {index}"
+        window = f"BitterVision {'operator' if operator else 'pose diagnostic'} - camera {index}"
+        debug_window = f"BitterVision debug - camera {index}"
         cv2.namedWindow(window, cv2.WINDOW_AUTOSIZE)
         window_created = True
+        if operator:
+            cv2.createTrackbar(TRACKBAR, window, 1, 2, controls.request)
         start_ns = clock_ns()
         if save_stills:
             print(
@@ -439,6 +448,12 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
 
         while True:
             loop_start_ns = clock_ns()
+            if operator:
+                if controls.apply_pending():
+                    evidence_calculator = HugEvidenceCalculator(controls.preset.evidence_config())
+                    pending_reset = True
+                if pending_reset:
+                    timing.clear_pending()
             try:
                 ok, frame = capture.read()
                 read_ns = clock_ns()
@@ -468,27 +483,64 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                 height, width = frame.shape[:2]
                 metadata = FrameMetadata(sequence, read_ns / 1e9, width, height)
                 tracked = tracker.update(adapt_result(metadata, result))
-            dashboard = _build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenario, warmup, tracked)
+            show_diagnostic = not operator or controls.debug
+            dashboard = (_build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenario, warmup, tracked)
+                         if show_diagnostic else None)
             if evidence_calculator is not None:
                 evidence = evidence_calculator.update(tracked)
-                dashboard = _append_evidence_panel(cv2, np, dashboard, evidence, tracked)
+                if show_diagnostic:
+                    dashboard = _append_evidence_panel(cv2, np, dashboard, evidence, tracked)
                 if interaction_machine is not None:
                     interaction_result = interaction_machine.update(
                         tracked, evidence, enabled=interaction_enabled, reset=pending_reset)
+                    if operator:
+                        timing.observe(interaction_result, clock_ns() / 1e9)
                     pending_reset = False
-                    dashboard = _append_interaction_panel(cv2, np, dashboard, interaction_result, tracked)
+                    if show_diagnostic:
+                        dashboard = _append_interaction_panel(cv2, np, dashboard, interaction_result, tracked)
                     if cover:
                         covered = apply_cover(frame, tracked.metadata, tracked, interaction_result)
-                        dashboard = _prepend_cover_panel(cv2, np, dashboard, frame, covered)
+                        if not operator:
+                            dashboard = _prepend_cover_panel(cv2, np, dashboard, frame, covered)
                     event = interaction_result.confirmation_event
                     if event is not None:
                         print(f"CONFIRMATION pair={event.pair[0]}/{event.pair[1]} frame={event.metadata.frame_id} "
                               f"app_read=+{event.metadata.timestamp - start_ns / 1e9:.3f}s "
                               f"generation={event.interaction_generation}")
-            cv2.imshow(window, _fit_dashboard(cv2, dashboard))
+            if operator:
+                if controls.debug:
+                    if not debug_created:
+                        cv2.namedWindow(debug_window, cv2.WINDOW_AUTOSIZE)
+                        debug_created = True
+                    cv2.imshow(debug_window, _fit_dashboard(cv2, dashboard))
+                elif debug_created:
+                    cv2.destroyWindow(debug_window)
+                    debug_created = False
+                dashboard = render_operator(frame, tracked, interaction_result, covered, controls, timing)
+            cv2.imshow(window, dashboard if operator else _fit_dashboard(cv2, dashboard))
             key = cv2.waitKey(1) & 0xFF
-            window_visible = cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) >= 1
-            loop_ms = (clock_ns() - loop_start_ns) / 1_000_000
+            if operator:
+                # HighGUI backends may return -1 or raise after a native close.
+                try:
+                    window_visible = cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) >= 1
+                except cv2.error:
+                    window_visible = False
+                if not window_visible:
+                    window_created = False
+                if debug_created:
+                    try:
+                        debug_visible = cv2.getWindowProperty(debug_window, cv2.WND_PROP_VISIBLE) >= 1
+                    except cv2.error:
+                        debug_visible = False
+                    if not debug_visible:
+                        controls.debug = False
+                        debug_created = False
+            else:
+                window_visible = cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) >= 1
+            submitted_ns = clock_ns()
+            loop_ms = (submitted_ns - loop_start_ns) / 1_000_000
+            if operator:
+                timing.submit(sequence, read_ns / 1e9, submitted_ns / 1e9, covered)
             last_dashboard = dashboard
 
             if active_interval:
@@ -515,7 +567,14 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                     pending_reset = True
                 evidence_calculator.reset()
 
-            if key == ord("q") or not window_visible:
+            if operator:
+                if key in (ord("["), ord("]")):
+                    controls.step(-1 if key == ord("[") else 1)
+                    cv2.setTrackbarPos(TRACKBAR, window, controls.requested)
+                elif key == ord("g"):
+                    controls.debug = not controls.debug
+
+            if key == ord("q") or (operator and key == 27) or not window_visible:
                 break
 
     except KeyboardInterrupt:
@@ -538,6 +597,12 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
             except Exception as exc:
                 print(f"Warning: could not close diagnostic window: {exc}", file=sys.stderr)
                 status = 1
+        if debug_created:
+            try:
+                cv2.destroyWindow(debug_window)
+            except Exception as exc:
+                print(f"Warning: could not close debug window: {exc}", file=sys.stderr)
+                status = 1
         if landmarker is not None:
             try:
                 landmarker.close()
@@ -546,6 +611,8 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                 status = 1
         if sequence:
             print(f"Diagnostic summary: frames={sequence}; first {WARMUP_FRAMES} flagged as warm-up.")
+        if operator:
+            print(timing.summary())
     return status
 
 
@@ -558,6 +625,7 @@ def main(argv=None):
     parser.add_argument("--hug-evidence", action="store_true", help="show per-pair hug cues (enables tracking; no confirmation)")
     parser.add_argument("--interaction", action="store_true", help="show timed hug states (enables tracking/evidence; d toggles, r resets)")
     parser.add_argument("--cover", action="store_true", help="cover the confirmed pair (enables tracking/evidence/interaction; d toggles, r resets)")
+    parser.add_argument("--operator", action="store_true", help="operator comparison, controls and timing (enables the full cover pipeline)")
     args = parser.parse_args(argv)
     try:
         import cv2
@@ -568,7 +636,7 @@ def main(argv=None):
         return 1
     return run_diagnostic(args.index, args.model, args.save_stills, cv2, mp, np,
                           tracking=args.tracking, hug_evidence=args.hug_evidence, interaction=args.interaction,
-                          cover=args.cover)
+                          cover=args.cover, operator=args.operator)
 
 
 if __name__ == "__main__":

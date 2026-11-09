@@ -248,3 +248,42 @@ Used the existing project `.venv`; no packages were installed or dependency file
 3. Stage approach, sustained hug, small movement, separation, and re-entry. Verify prompt cover after confirmation, opaque interiors, no historical trails, and clean release/reset/mode-off behavior. Record frame/read-time references and visible failures without claiming sensor-level latency.
 4. Add a visible third person, first separable and then overlapping/crossing the pair. Inspect guard clipping, bystander pixel preservation, and truthful partial/unavailable statuses. Record model attribution failures; do not describe inseparable people as reliably preserved.
 5. Record missing-silhouette and uncertain-identity behavior when observable. Confirm no rectangle or stale mask is substituted. Attach an attributed human review and actual measurements before marking the remaining Task 2.4 checklist items complete.
+
+## Task 2.5 — Initial operator interface
+
+**Date (PHT):** November 9, 2026
+
+**Status:** Task 2.5 coding complete; live operator validation, calibration, and human review pending
+
+**Human reviewer / operator:** Pending
+
+### Implemented behavior and evidence boundary
+
+`--operator` enables the full detection/cover pipeline, starting enabled at Standard sensitivity with debug hidden. Equal-scale original/filtered views use matching source-frame metadata. Status/help/labels are separate from image pixels. d/r, [ / ], a synchronized trackbar, g, q/Esc, scenario keys, and consent-gated explicit still saving provide the planned controls. Closing debug does not close main. Operator presentation takes precedence over combined diagnostic flags; prior modes retain their behavior.
+
+Low/Standard/High presets change only normalized torso/arm distance cutoffs (1.25/0.40, 1.50/0.50, 1.75/0.60). Actual changes reset evidence and interaction on the next frame, retaining track IDs and monotonic interaction generations. All presets remain provisional; geometry boundary tests do not establish real hug accuracy or a calibrated operating range.
+
+Timing reports distinct processed submissions over two seconds, latest completed application-read-to-submission age, and confirmation-to-first-positive-alpha submission delay, with at most 120 age/delay samples for p95 console summaries. Measurements include OpenCV event pumping and exclude unknown sensor buffering and physical screen presentation. They are not raw camera FPS, sensor latency, or the intentional hug confirmation duration. Invalidated generations discard pending delay samples.
+
+Used the existing local `.venv` with synthetic images, synthetic poses/masks, deterministic clocks, and mocked camera/model/HighGUI calls. No dependency was added or installed. No webcam, real model inference, participant media, or GPU/hardware benchmark was used.
+
+| Check | Result | Evidence boundary |
+| --- | --- | --- |
+| `& .\.venv\Scripts\python.exe -m unittest discover -s tests -q` | PASSED — 129 tests | 16 new operator tests plus all 113 existing tests. |
+| Presets and controls | PASSED | Exact preset values, unchanged safeguards, real evidence at inclusive boundaries, geometry rejection outside cutoffs, low-confidence/new-identity safeguards, queued/clamped changes, unchanged-value no-op, slider/keyboard synchronization, candidate and confirmed resets, preserved IDs/generations. |
+| Deterministic timing | PASSED | Startup N/A, distinct-frame counting, rolling-window expiry, age arithmetic, same-frame and delayed usable cover, once-only samples, generation invalidation, explicit pending clear, bounded histories, p95 summary, invalid clocks. |
+| Operator rendering | PASSED | Equal-scale source-aligned images with exact expected resized pixels; labels, help, warnings, all required status variants, stale-metadata rejection, bounded canvas, and text extents for small/default/large inputs. |
+| Mocked integration | PASSED | Real tracker/evidence/machine/cover pipeline with moving synthetic masks; changes during candidates and immediately after confirmation; next-frame reset/mode changes; debug toggle/native-close simulation; explicit saving only with consent flag; scenario reporting; q/Esc/main close/read failure/interruption cleanup and independent restart. |
+| Direct/package CLI help | PASSED | Both advertise `--operator`; flag propagation keeps saving disabled by default. |
+| `python -m py_compile scripts/operator_ui.py scripts/pose_diagnostic.py tests/test_operator_ui.py` | PASSED | New/modified Python files compile. |
+| Diff/new-file whitespace and merge-marker checks | PASSED | No whitespace errors or merge markers. |
+| Synthetic visual inspection | PASSED | Inspected `outputs/task25-synthetic/operator-debug-off.png`, `operator-debug-on.png`, and `debug-window.png` locally. Main labels/status/help are readable, images align, and diagnostics remain separate. Outputs are ignored synthetic illustrations; native trackbar appearance is not validated by these array renders. |
+| Live operator usability, calibration, camera latency, physical exit/restart | NOT RUN | No teammate trial or hardware measurements claimed. |
+
+### Operator handoff — live validation still required
+
+1. Have another teammate launch the README `--operator` command with the confirmed camera index and consenting participants. Record operator/date, device, resolution, lighting/framing, and whether labels, status, help, and native trackbar are readable and usable.
+2. Exercise slider and [ / ] changes during ordinary movement, a candidate, and immediately after confirmation. Confirm synchronized values, next-frame clearing, preserved settings/IDs, fresh confirmation, endpoint behavior, and visible provisional threshold explanations. Record actual false positives/misses for later Task 2.7 calibration.
+3. Toggle d/r and debug while people move; close/reopen debug without stopping main. Verify scenario controls and off-by-default saving. Check dark/light clothing, edges, movement, separation, and a visible/crossing bystander using the Task 2.4 handoff.
+4. Record processed update rate, application age, and confirmation-to-cover sample counts/latest/p95 from the console. Distinguish these application clocks from sensor-to-screen latency and the confirmation persistence threshold. Record performance with debug off and on rather than assuming the synthetic tests establish hardware targets.
+5. Quit via q, Esc, main close, and Ctrl+C, then relaunch to verify physical camera release. Add attributed usability review and measurements before checking the remaining Task 2.5 live-validation items or claiming teammate operability.

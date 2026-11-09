@@ -185,6 +185,38 @@ Only the confirmed pair's current trusted silhouettes are covered, including tru
 
 Task 2.4 coding is complete; live validation and human review remain pending. For the operator handoff, see the Task 2.4 checklist in [the test report](docs/TEST_REPORT.md). Automated checks use synthetic images and mocked capture/model inputs only.
 
+### Operator interface (Task 2.5)
+
+```powershell
+& .\.venv\Scripts\python.exe scripts\pose_diagnostic.py --index 0 --model lite --operator
+```
+
+Operator mode automatically enables the full detection/cover pipeline. It starts with Single Defense Mode **on**, **Standard** sensitivity, and debug **off**. The main view shows equal-scale original/filtered images from the same frame, persistent labels, readable interaction/coverage status, and visible controls. `--operator` takes presentation precedence when combined with diagnostic flags. Reconstruction is not connected; this mode displays the immediate black cover only.
+
+| Control | Action |
+| --- | --- |
+| d | Toggle Single Defense Mode on the next frame |
+| r | Reset interaction/evidence on the next frame; retain mode, sensitivity, and track IDs |
+| [ / ] | Decrease/increase sensitivity; synchronized with the three-position trackbar |
+| g | Toggle a separate diagnostic window with landmarks, masks, IDs, and evidence/timing details |
+| q / Esc / main-window close | Exit and release camera/model/windows |
+| 1–6 / 0 | Mark / end the existing diagnostic scenario intervals |
+| s | Save the operator comparison/status still only with `--save-stills` and consent from everyone visible |
+
+Closing only the debug window hides diagnostics and keeps the operator view running. Saving remains off by default; no video is recorded. Preset changes clear active interaction/covering and evidence history on the next processed frame, requiring fresh confirmation. Reset retains current settings; there is no reconstruction cache or background state yet.
+
+| Provisional sensitivity | Maximum torso distance | Maximum arm distance |
+| --- | ---: | ---: |
+| Low | 1.25 | 0.40 |
+| Standard | 1.50 | 0.50 |
+| High | 1.75 | 0.60 |
+
+Distances are normalized by mean pair torso length. Higher values allow farther-apart geometry; confidence, identity, movement, persistence, gap, release, and masking safeguards stay fixed. All presets are **uncalibrated**; automated threshold checks do not establish real hug accuracy or an empirically tested operating range.
+
+Performance labels report distinct processed submissions per second over a rolling two-second window, the latest completed application-read-to-display-submission age, and the latest confirmation-to-first-visible-cover submission delay. Samples include OpenCV event pumping but exclude unknown sensor buffering and physical screen presentation; they are not raw camera FPS or sensor-to-screen latency. Confirmation duration is separate. Startup/unavailable measurements show `N/A`; delay can remain unavailable until a safe cover exists. Console summaries report up to the last 120 age/delay samples with p95.
+
+**Task 2.5 coding complete; live operator validation, calibration, and human review pending.** See the [operator handoff](docs/TEST_REPORT.md) before claiming hardware performance or team-member usability.
+
 ### LaMa checkpoint and inpainting experiment (Task 1.5)
 
 The Task 1.2 import probe failed on November 6, 2026 with `ModuleNotFoundError: No module named 'albumentations'`. Its `bin/predict.py` also explicitly selects CPU and imports the research prediction/training-data stack. Task 1.5 instead loads only the upstream FFC generator architecture from the pinned source checkout and the generator weights from the checkpoint. This uses the existing `.venv` packages and does not install the legacy LaMa requirements or a second OpenCV provider. The old import failure remains in the [Task 1.2 checklist evidence](docs/PHASETASK.md).

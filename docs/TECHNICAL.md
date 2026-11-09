@@ -1,6 +1,6 @@
 # Technical Notes
 
-These definitions remain subject to calibration. Tasks 2.1–2.4 implement perception/tracking, current hug evidence, timestamp-based confirmation/release, and current-frame selected-pair covering. Reconstruction integration remains a later task.
+These definitions remain subject to calibration. Tasks 2.1–2.5 implement perception/tracking, current hug evidence, timestamp-based confirmation/release, current-frame selected-pair covering, and the initial operator interface. Reconstruction integration remains a later task.
 
 ## Task 2.1 — Perception and tracking contract
 
@@ -119,7 +119,27 @@ Inside the target, alpha is exactly 1. Outside, Euclidean distance `d` from the 
 
 Synthetic/mocked checks establish selection, morphology, pixel preservation, same-update activation, and control behavior. No real participant accuracy, physical edge calibration, or measured camera-to-display latency is claimed. Live validation and human review remain pending; see `docs/TEST_REPORT.md`.
 
-#### Initial rule and feature contract
+## Task 2.5 — Operator controls, presentation, and application timing
+
+`run_diagnostic(..., operator=False)` and CLI `--operator` enable the existing tracker/evidence/interaction/cover pipeline with operator presentation taking precedence over diagnostic flags. Defaults are enabled defense, Standard sensitivity, and hidden debug. Previous modes preserve their presentation and timing behavior.
+
+`scripts/operator_ui.py` defines frozen `SensitivityPreset` values, `PRESETS`, `OperatorControls`, `OperatorTiming`, `operator_status`, and `render_operator`. Presets change only `HugEvidenceConfig.proximity` / `arm_distance`: Low 1.25/0.40, Standard 1.50/0.50, High 1.75/0.60 in mean torso lengths. Confidence, association, movement, persistence, gap, release, and masking safeguards remain unchanged. These presets are synthetic-tested, provisional, and uncalibrated on real interactions.
+
+Trackbar callbacks only queue an integer request. `OperatorControls.apply_pending()` changes the active preset once at the next processing boundary; unchanged/clamped endpoint selections are ignored. Keyboard [ / ] selects the same queued preset and synchronizes the trackbar. An actual change replaces the evidence calculator and requests an explicit update reset of the existing interaction machine; tracker IDs and the machine's monotonic generation counter are retained. Fresh movement history and candidate duration are required before covering can resume. d/r keep next-frame semantics and clear evidence history. Reset retains enabled mode and preset. Pending confirmation timing is cleared by reset or interaction invalidation; no cache/background exists yet.
+
+`render_operator` requires matching tracking/interaction/cover metadata and source-sized comparison images. Both images are scaled identically within a canvas at most 1200×760, with labels/status/help rendered afterward at readable font sizes outside image pixels. Main statuses distinguish disabled/searching/candidate, covering/partial/unavailable, uncertain tracking, and release; confirmed/releasing states retain the alert while explaining actual coverage. Reconstruction is explicitly not connected. g shows the original diagnostic dashboard in a separate fitted window; closing it hides debug without terminating capture. Closing main, q, Esc, interruption, and errors use resource cleanup. Operator still saves contain the comparison/status view and remain explicit and consent-gated.
+
+### Timing definitions
+
+`OperatorTiming.observe(interaction, now)` timestamps the one-shot confirmation immediately after the state-machine update, before rendering or covering. Changed generations or inactive states discard pending event timing. `submit(frame_id, read_time, now, covered)` records distinct successful submissions after `imshow` and `waitKey` event pumping. Repeated/older frame IDs do not inflate rates; clock values must be finite, ordered, and no earlier than the frame read.
+
+Processed rate is `(distinct submissions - 1) / (last time - first time)` using submissions within the latest two seconds. Fewer than two gives N/A. Application age is submission completion minus application-read time; it includes processing, debug rendering if enabled, and event pumping. It excludes unmeasured sensor/driver buffering and actual physical screen presentation. These metrics are not raw capture FPS or sensor latency.
+
+Confirmation-to-cover is measured once per interaction generation, from confirmation computation to the first completed submission with positive cover alpha. Partial safe coverage counts as first visible cover; an unavailable mask waits for a later usable frame. Invalidated pending generations never produce a late sample. Age and delay histories retain at most 120 samples each for latest/p95 summaries. The main view shows the latest completed metrics, so a sample appears on the next render; latest cover delay can refer to an earlier interaction. The confirmation persistence requirement is not part of this delay. Startup/unavailable samples remain N/A rather than invented zeros.
+
+Synthetic geometry, deterministic clocks, mocked capture/model/HighGUI integration, and rendered-array inspection verify the software contract. Live controls, operator usability, sensitivity calibration, and laptop measurements remain pending in `docs/TEST_REPORT.md`.
+
+## Initial rule and feature contract
 
 This is a **provisional rule with implemented geometry/movement and timed confirmation, not a validated detector**. It targets two people visible in a stationary camera view, with shoulders, hips and at least one relevant arm sufficiently visible. Crowds, strongly obscured bodies, moving cameras, and people at substantially different depths are outside the initial supported scope.
 
