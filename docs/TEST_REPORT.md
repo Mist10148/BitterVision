@@ -287,3 +287,60 @@ Used the existing local `.venv` with synthetic images, synthetic poses/masks, de
 3. Toggle d/r and debug while people move; close/reopen debug without stopping main. Verify scenario controls and off-by-default saving. Check dark/light clothing, edges, movement, separation, and a visible/crossing bystander using the Task 2.4 handoff.
 4. Record processed update rate, application age, and confirmation-to-cover sample counts/latest/p95 from the console. Distinguish these application clocks from sensor-to-screen latency and the confirmation persistence threshold. Record performance with debug off and on rather than assuming the synthetic tests establish hardware targets.
 5. Quit via q, Esc, main close, and Ctrl+C, then relaunch to verify physical camera release. Add attributed usability review and measurements before checking the remaining Task 2.5 live-validation items or claiming teammate operability.
+
+## Task 2.6 — Early asynchronous reconstruction worker
+
+**Date (PHT):** November 9, 2026
+
+**Status:** Task 2.6 coding complete; local CUDA integration blocked, with GPU success, live validation, and human review pending
+
+**Human reviewer / operator:** Pending
+
+### Implemented behavior
+
+`--reconstruct` enables operator mode plus one spawned reconstruction process and a bridge thread for IPC. Main-thread work is snapshot copying and bounded-slot submission/polling. The child lazily loads the existing LaMa CUDA adapter, processes one job at a time, and reuses its model after successful requests. There is one active job, one replaceable newest pending request, and one completion slot. Default processing is a 320-pixel long side, float32, existing aspect/padding/color/mask conventions, and no CPU fallback.
+
+Requests/results retain source frame/read-time/scene/interaction identifiers and selected pair/coverage attribution. One snapshot is attempted per confirmed interaction when a trusted target mask is usable. Missing silhouettes defer it; partial coverage is labeled. Reset, mode-off, sensitivity/scene/dimension/identity changes, and interaction termination invalidate pending work/previews; stale successes/errors cannot update current UI. Timeout/failure blocks retries of the affected key until explicit reset. Live covering remains current; successful results are shown only as labeled source/result snapshots. No cache or historical-pixel live overlay is implemented.
+
+### Verification environment and results
+
+Used the existing local `.venv`; `torch==2.12.1+cpu` reports `torch.cuda.is_available() == False`. Model/checkpoint/source assets are present. No packages were installed or dependency files changed. Tests use CPU tensors, synthetic arrays, spawned synthetic engines, event-controlled blocked inference, deterministic/mocked UI work, and injected failures. No webcam, real participant media, successful LaMa inference, or GPU benchmark occurred in this task.
+
+| Check | Result | Evidence boundary |
+| --- | --- | --- |
+| `& .\.venv\Scripts\python.exe -m unittest discover -s tests -q` | PASSED — 145 tests | 16 new reconstruction tests plus all 129 existing tests; observed suite duration 25.451 seconds. |
+| Request/result and adapter boundaries | PASSED | Owned immutable snapshots, identifiers, nonempty binary masks, BGR/RGB and 0/255 conversion, retained processing metadata, model reuse, shape/type/duration rejection, wrong/non-finite predictions before uint8 conversion. Existing resize/padding tests also pass. |
+| Spawned worker scheduling | PASSED | Actual synthetic child success; one completion slot replaces an unread result; event-blocked active job with newest pending replacement; main-thread polling/status remains available while the child waits. |
+| Invalidation and controls | PASSED | Stale successes/errors rejected after reset, mode-off, sensitivity-generation changes, scene/dimension changes, replacement pair/interaction, and uncertainty. Identity recovery does not duplicate an attempted interaction. Deferred/partial submission, one attempt, explicit retry, metadata rejection. |
+| Errors, timeout, exit, cleanup | PASSED | Model-construction exception, invalid output, forced child exit, active timeout including startup, error latch/reset, blocked child termination, repeated close, and two-second cleanup bound. |
+| Mocked diagnostic integration | PASSED | Real perception/evidence/interaction/cover pipeline continues 27 UI updates with a mocked blocked/result worker, one snapshot submission, one preview opening/dismissal, reset invalidation, and worker/camera/model cleanup. Existing control/exit tests remain passing. |
+| Direct/package pose and reconstruction CLI help | PASSED | `--reconstruct`, camera-free `--smoke`, and smoke `--timeout` advertised; reconstruction flag keeps saving off by default. |
+| Compilation / whitespace / merge-marker checks | PASSED | New/modified Python files compile; no whitespace errors or merge markers. |
+| Synthetic visual inspection | PASSED | Inspected ignored `outputs/task26-synthetic/snapshot-preview.png`, `running.png`, `unavailable.png`, and `snapshot-ready.png`; live cover/status remains separate from labeled, aligned snapshot images. These are synthetic illustrations, not LaMa outputs. |
+| Real camera-free worker smoke | BLOCKED — exit 1 | Spawned real adapter returned the CUDA-unavailable error below; no CPU fallback or model inference. |
+| Demo-laptop GPU success, participant quality/responsiveness, human review | NOT RUN | Local CPU-only environment cannot establish these outcomes. |
+
+### Exact integration failure and recovery
+
+Command:
+
+```powershell
+& .\.venv\Scripts\python.exe -m scripts.reconstruction --smoke
+```
+
+Observed output:
+
+```text
+request=1 frame=1 scene=0 interaction=1 pair=1/2 status=unavailable total_ms=1985.0 inference_ms=None size=0x0
+ExperimentError: CUDA is unavailable; this experiment requires cuda:0 and will not fall back to CPU. Check CUDA/model setup; press r to retry after fixing it.
+```
+
+This is a recorded environment blocker, not an inpainting latency benchmark. The prior Task 1.5 success was on the separate CUDA-enabled demo laptop; it does not establish this worker's GPU success. Do not install unrelated legacy LaMa requirements or claim a CPU fallback as the CUDA check.
+
+### Demo-laptop operator handoff
+
+1. Use the README's project-local CUDA environment on the demo laptop. Confirm `scripts/check_environment.py gpu` reports CUDA computation, verify the recorded model hashes and pinned source revision, and rerun the worker smoke. Record command, versions/device, status/dimensions, total/inference timing, and exact error or success. Do not overwrite this checkout's environment merely to conceal the local failure.
+2. With consenting participants and fixed camera framing, launch `scripts/pose_diagnostic.py --index 0 --model lite --reconstruct`. Confirm the live cover remains usable during model loading/inference and a separately labeled source/result snapshot arrives. Evaluate actual target-mask/edge/reconstruction quality rather than interpreting synthetic arrays as participant evidence.
+3. During slow inference, exercise mode-off, reset, sensitivity changes, separation, and a new interaction. Confirm stale snapshots/errors never appear; only the newest useful waiting interaction is processed. Observe bystander/uncertain-mask behavior and record frame/generation references.
+4. Close the snapshot preview and confirm capture continues without reissuing that interaction. On reconstruction error, fix the cause and press r, then reconfirm. Record timeout/failure recovery without unlimited retries.
+5. Quit while inference is active via q/Esc/main close/Ctrl+C and relaunch. Verify camera/GPU process release and record any cleanup warning. Add attributed human review and live processed-update/latency measurements before claiming successful GPU integration or live responsiveness. Full cache/validity/live composition remains Phase 3.

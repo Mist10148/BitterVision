@@ -19,6 +19,7 @@ try:
     from .interaction import InteractionMachine
     from .cover import apply_cover
     from .operator_ui import OperatorControls, OperatorTiming, TRACKBAR, render_operator
+    from .reconstruction import ReconstructionController, render_snapshot
 except ImportError:
     from preview import _camera_index, _error, _open_camera
     from perception import FrameMetadata, ParticipantTracker, adapt_result
@@ -26,6 +27,7 @@ except ImportError:
     from interaction import InteractionMachine
     from cover import apply_cover
     from operator_ui import OperatorControls, OperatorTiming, TRACKBAR, render_operator
+    from reconstruction import ReconstructionController, render_snapshot
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -390,13 +392,17 @@ def _save_still(cv2, dashboard, sequence, run_id):
 
 
 def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, tracking=False,
-                   hug_evidence=False, interaction=False, cover=False, operator=False):
+                   hug_evidence=False, interaction=False, cover=False, operator=False, reconstruct=False):
     clock_ns = clock_ns or time.perf_counter_ns
     model_path = MODEL_PATHS[model_name]
     landmarker = None
     capture = None
     window_created = False
     debug_created = False
+    snapshot_created = False
+    snapshot_id = dismissed_snapshot = None
+    reconstructor = None
+    operator = operator or reconstruct
     controls = OperatorControls() if operator else None
     timing = OperatorTiming() if operator else None
     cover = cover or operator
@@ -430,9 +436,12 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
         capture = _open_camera(cv2, index)
         if capture is None:
             return 1
+        if reconstruct:
+            reconstructor = ReconstructionController()
 
         window = f"BitterVision {'operator' if operator else 'pose diagnostic'} - camera {index}"
         debug_window = f"BitterVision debug - camera {index}"
+        snapshot_window = f"BitterVision reconstruction snapshot - camera {index}"
         cv2.namedWindow(window, cv2.WINDOW_AUTOSIZE)
         window_created = True
         if operator:
@@ -516,7 +525,26 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                 elif debug_created:
                     cv2.destroyWindow(debug_window)
                     debug_created = False
-                dashboard = render_operator(frame, tracked, interaction_result, covered, controls, timing)
+                if reconstructor is not None:
+                    snapshot = reconstructor.update(frame, tracked, interaction_result, covered)
+                    available = snapshot is not None and snapshot.error is None
+                    new_id = snapshot.request.request_id if available else None
+                    if snapshot_created and new_id != snapshot_id:
+                        cv2.destroyWindow(snapshot_window)
+                        snapshot_created = False
+                    if available and new_id != dismissed_snapshot:
+                        if not snapshot_created:
+                            cv2.namedWindow(snapshot_window, cv2.WINDOW_AUTOSIZE)
+                            snapshot_created = True
+                            snapshot_id = new_id
+                            print(f"RECONSTRUCTION snapshot-ready request={new_id} frame={snapshot.request.metadata.frame_id} "
+                                  f"scene={snapshot.request.metadata.scene_generation} interaction={snapshot.request.interaction_generation} "
+                                  f"total_ms={snapshot.elapsed_ms:.1f} inference_ms={snapshot.inference_ms:.1f}")
+                        cv2.imshow(snapshot_window, render_snapshot(snapshot))
+                    dashboard = render_operator(frame, tracked, interaction_result, covered, controls, timing,
+                                                reconstruction=reconstructor.status)
+                else:
+                    dashboard = render_operator(frame, tracked, interaction_result, covered, controls, timing)
             cv2.imshow(window, dashboard if operator else _fit_dashboard(cv2, dashboard))
             key = cv2.waitKey(1) & 0xFF
             if operator:
@@ -535,6 +563,14 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                     if not debug_visible:
                         controls.debug = False
                         debug_created = False
+                if snapshot_created:
+                    try:
+                        snapshot_visible = cv2.getWindowProperty(snapshot_window, cv2.WND_PROP_VISIBLE) >= 1
+                    except cv2.error:
+                        snapshot_visible = False
+                    if not snapshot_visible:
+                        snapshot_created = False
+                        dismissed_snapshot = snapshot_id
             else:
                 window_visible = cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) >= 1
             submitted_ns = clock_ns()
@@ -565,6 +601,8 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                     interaction_enabled = not interaction_enabled
                 else:
                     pending_reset = True
+                    if reconstructor is not None:
+                        reconstructor.reset()
                 evidence_calculator.reset()
 
             if operator:
@@ -603,6 +641,17 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
             except Exception as exc:
                 print(f"Warning: could not close debug window: {exc}", file=sys.stderr)
                 status = 1
+        if snapshot_created:
+            try:
+                cv2.destroyWindow(snapshot_window)
+            except Exception as exc:
+                print(f"Warning: could not close snapshot window: {exc}", file=sys.stderr)
+                status = 1
+        if reconstructor is not None:
+            warning = reconstructor.worker.close()
+            if warning:
+                print(f"Warning: {warning}", file=sys.stderr)
+                status = 1
         if landmarker is not None:
             try:
                 landmarker.close()
@@ -626,6 +675,7 @@ def main(argv=None):
     parser.add_argument("--interaction", action="store_true", help="show timed hug states (enables tracking/evidence; d toggles, r resets)")
     parser.add_argument("--cover", action="store_true", help="cover the confirmed pair (enables tracking/evidence/interaction; d toggles, r resets)")
     parser.add_argument("--operator", action="store_true", help="operator comparison, controls and timing (enables the full cover pipeline)")
+    parser.add_argument("--reconstruct", action="store_true", help="asynchronous CUDA snapshot reconstruction (enables operator; r retries)")
     args = parser.parse_args(argv)
     try:
         import cv2
@@ -636,7 +686,7 @@ def main(argv=None):
         return 1
     return run_diagnostic(args.index, args.model, args.save_stills, cv2, mp, np,
                           tracking=args.tracking, hug_evidence=args.hug_evidence, interaction=args.interaction,
-                          cover=args.cover, operator=args.operator)
+                          cover=args.cover, operator=args.operator, reconstruct=args.reconstruct)
 
 
 if __name__ == "__main__":

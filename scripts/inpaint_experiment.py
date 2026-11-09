@@ -403,10 +403,16 @@ def run_request(case, long_side, loaded, cv2, np):
     torch.cuda.synchronize(device)
     started = time.perf_counter()
     prepared = resize_and_pad(case.image_rgb, case.mask_gray, long_side, cv2, np)
+    if not np.any(prepared.mask):
+        raise ExperimentError("target mask is empty at the selected processing resolution")
     image_tensor, mask_tensor = prepare_tensors(prepared, torch, device)
     with torch.inference_mode():
         masked_image = image_tensor * (1 - mask_tensor)
         prediction = loaded.generator(torch.cat((masked_image, mask_tensor), dim=1))
+        if tuple(prediction.shape) != tuple(image_tensor.shape):
+            raise ExperimentError("generator prediction shape does not match its input image")
+        if not torch.isfinite(prediction).all().item():
+            raise ExperimentError("generator prediction contains non-finite values")
         composite = composite_prediction(image_tensor, mask_tensor, prediction)
         raw_cpu = prediction[0, :, : prepared.height, : prepared.width].detach().clamp(0, 1)
         composite_cpu = composite[0, :, : prepared.height, : prepared.width].detach().clamp(0, 1)

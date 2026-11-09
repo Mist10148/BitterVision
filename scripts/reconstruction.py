@@ -1,0 +1,388 @@
+"""Bounded asynchronous snapshot inference, never a live background cache."""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+import math
+import multiprocessing as mp
+from pathlib import Path
+import queue
+import threading
+import time
+
+import cv2
+import numpy as np
+
+try:
+    from .perception import FrameMetadata
+    from .interaction import InteractionState
+except ImportError:
+    from perception import FrameMetadata
+    from interaction import InteractionState
+
+
+@dataclass(frozen=True)
+class ReconstructionConfig:
+    long_side: int = 320
+    timeout: float = 120.0
+
+    def __post_init__(self):
+        if type(self.long_side) is not int or self.long_side < 8:
+            raise ValueError("Processing long side must be an integer >=8")
+        if not math.isfinite(self.timeout) or self.timeout <= 0:
+            raise ValueError("Worker timeout must be finite and positive")
+
+
+@dataclass(frozen=True)
+class ReconstructionRequest:
+    request_id: int
+    metadata: FrameMetadata
+    interaction_generation: int
+    pair: tuple[int, int]
+    coverage_status: str
+    frame: np.ndarray
+    mask: np.ndarray
+    submitted: float
+
+    def __post_init__(self):
+        shape = (self.metadata.height, self.metadata.width)
+        if self.frame.dtype != np.uint8 or self.frame.shape != (*shape, 3):
+            raise ValueError("Snapshot must be a source-sized uint8 BGR image")
+        if self.mask.shape != shape or not np.isin(self.mask, (0, 1)).all() or not self.mask.any():
+            raise ValueError("Snapshot mask must be source-sized, binary, and nonempty")
+        if (type(self.request_id) is not int or self.request_id < 1
+                or type(self.interaction_generation) is not int or self.interaction_generation < 0
+                or len(self.pair) != 2 or any(type(i) is not int or i < 1 for i in self.pair)
+                or self.pair[0] >= self.pair[1] or self.coverage_status not in ("covering", "partial")
+                or not math.isfinite(self.submitted)):
+            raise ValueError("Invalid snapshot identifiers, coverage, or time")
+        for name in ("frame", "mask"):
+            value = np.array(getattr(self, name), copy=True)
+            value.setflags(write=False)
+            object.__setattr__(self, name, value)
+
+    @property
+    def key(self):
+        m = self.metadata
+        return (m.scene_generation, m.width, m.height, m.transform, self.interaction_generation, self.pair)
+
+
+@dataclass(frozen=True)
+class ReconstructionResult:
+    request: ReconstructionRequest
+    source: np.ndarray | None
+    prediction: np.ndarray | None
+    width: int
+    height: int
+    inference_ms: float | None
+    elapsed_ms: float
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class ReconstructionStatus:
+    state: str
+    detail: str
+
+
+class LamaEngine:
+    def __init__(self):
+        try:
+            from .inpaint_experiment import load_model, run_request, CaseInput
+        except ImportError:
+            from inpaint_experiment import load_model, run_request, CaseInput
+        self.loaded = load_model()
+        self.run_request, self.case_type = run_request, CaseInput
+
+    def __call__(self, request, config):
+        image = cv2.cvtColor(request.frame, cv2.COLOR_BGR2RGB)
+        mask = request.mask.astype(np.uint8) * 255
+        case = self.case_type("worker_snapshot", Path("memory-source"), Path("memory-mask"), image, mask)
+        elapsed, prepared, _raw, composite = self.run_request(case, config.long_side, self.loaded, cv2, np)
+        source = cv2.resize(request.frame, (prepared.width, prepared.height), interpolation=cv2.INTER_AREA)
+        return source, cv2.cvtColor(composite, cv2.COLOR_RGB2BGR), prepared.width, prepared.height, elapsed
+
+
+def _child(requests, responses, engine_factory):
+    engine = None
+    while True:
+        item = requests.get()
+        if item is None:
+            return
+        request, config = item
+        try:
+            if engine is None:
+                engine = engine_factory()
+            responses.put((engine(request, config), None))
+        except Exception as exc:
+            responses.put((None, f"{type(exc).__name__}: {exc}. Check CUDA/model setup; press r to retry after fixing it."))
+            return
+
+
+def _validate_payload(payload, request, config):
+    source, prediction, width, height, inference = payload
+    scale = min(1.0, config.long_side / max(request.metadata.width, request.metadata.height))
+    expected = (max(1, round(request.metadata.width * scale)), max(1, round(request.metadata.height * scale)))
+    if (width, height) != expected:
+        raise ValueError("Worker output dimensions do not match request preprocessing")
+    for value in (source, prediction):
+        if not isinstance(value, np.ndarray) or value.dtype != np.uint8 or value.shape != (height, width, 3):
+            raise ValueError("Worker output must be aligned uint8 BGR images")
+    if not math.isfinite(inference) or inference < 0:
+        raise ValueError("Invalid worker inference duration")
+    return source, prediction, width, height, inference
+
+
+class ReconstructionWorker:
+    """Main thread only copies snapshots and exchanges bounded in-memory slots."""
+
+    def __init__(self, config=None, *, engine_factory=LamaEngine):
+        self.config = config or ReconstructionConfig()
+        self._factory = engine_factory
+        self._condition = threading.Condition()
+        self._stop = threading.Event()
+        self._pending = self._active = self._completion = None
+        self._key = None
+        self._failed = set()
+        self._process = None
+        self._thread = threading.Thread(target=self._bridge, name="reconstruction-ipc", daemon=True)
+        self._thread.start()
+
+    def invalidate(self, key=None):
+        with self._condition:
+            self._key = key
+            self._pending = self._completion = None
+
+    def reset(self):
+        with self._condition:
+            self._failed.clear()
+            self._key = None
+            self._pending = self._completion = None
+
+    def submit(self, request):
+        with self._condition:
+            if self._stop.is_set() or request.key != self._key or request.key in self._failed:
+                return False
+            self._pending = request
+            self._condition.notify()
+            return True
+
+    def poll(self):
+        with self._condition:
+            result, self._completion = self._completion, None
+            return result if result and result.request.key == self._key else None
+
+    @property
+    def status(self):
+        with self._condition:
+            if self._key in self._failed:
+                return ReconstructionStatus("unavailable", "Reconstruction unavailable; fix setup and press r to retry")
+            if self._pending and self._pending.key == self._key:
+                return ReconstructionStatus("queued", "Newest snapshot queued")
+            if self._active and self._active.key == self._key:
+                return ReconstructionStatus("running", "Loading/inference/transfer in worker")
+            return ReconstructionStatus("idle", "No current snapshot running")
+
+    def _bridge(self):
+        ctx = mp.get_context("spawn")
+        process = requests = responses = None
+        try:
+            while not self._stop.is_set():
+                with self._condition:
+                    self._condition.wait_for(lambda: self._pending is not None or self._stop.is_set())
+                    if self._stop.is_set():
+                        break
+                    request, self._pending = self._pending, None
+                    if request.key != self._key or request.key in self._failed:
+                        continue
+                    self._active = request
+                error, payload = None, None
+                try:
+                    started = time.monotonic()
+                    if process is None or not process.is_alive():
+                        if process is not None:
+                            process.join(timeout=0)
+                        for channel in (requests, responses):
+                            if channel is not None:
+                                channel.cancel_join_thread()
+                                channel.close()
+                        requests, responses = ctx.Queue(maxsize=1), ctx.Queue(maxsize=1)
+                        process = ctx.Process(target=_child, args=(requests, responses, self._factory), daemon=True)
+                        self._process = process
+                        process.start()
+                    requests.put_nowait((request, self.config))
+                    while not self._stop.is_set():
+                        remaining = self.config.timeout - (time.monotonic() - started)
+                        if remaining <= 0:
+                            raise TimeoutError(f"Reconstruction exceeded {self.config.timeout:g}s including loading; press r to retry")
+                        try:
+                            payload, error = responses.get(timeout=min(.02, remaining))
+                            break
+                        except queue.Empty:
+                            if not process.is_alive():
+                                # Queue feeder may publish the error just after process exit.
+                                try:
+                                    payload, error = responses.get(timeout=.05)
+                                    break
+                                except queue.Empty:
+                                    raise RuntimeError(f"Reconstruction worker exited (code {process.exitcode}); press r to retry")
+                    if self._stop.is_set():
+                        break
+                    if error is None:
+                        payload = _validate_payload(payload, request, self.config)
+                except Exception as exc:
+                    error = f"{type(exc).__name__}: {exc}"
+                if error:
+                    if process is not None and process.is_alive():
+                        process.terminate()
+                        process.join(timeout=.2)
+                    payload = (None, None, 0, 0, None)
+                result = ReconstructionResult(request, *payload,
+                                              (time.monotonic() - request.submitted) * 1000, error)
+                with self._condition:
+                    self._active = None
+                    if request.key == self._key:
+                        self._completion = result
+                        if error:
+                            self._failed.add(request.key)
+                            self._pending = None
+        finally:
+            if process is not None:
+                if process.is_alive():
+                    process.terminate()
+                process.join(timeout=.3)
+            for channel in (requests, responses):
+                if channel is not None:
+                    channel.cancel_join_thread()
+                    channel.close()
+
+    def close(self):
+        deadline = time.monotonic() + 2
+        self._stop.set()
+        with self._condition:
+            self._pending = self._completion = None
+            self._condition.notify_all()
+        process = self._process
+        if process is not None:
+            try:
+                if process.is_alive():
+                    process.terminate()
+            except (ValueError, AttributeError):
+                pass  # Bridge may still be starting the process.
+        self._thread.join(timeout=max(0, deadline - time.monotonic()))
+        process = self._process
+        alive = process is not None and process.pid is not None and process.is_alive()
+        return None if not self._thread.is_alive() and not alive else "Reconstruction cleanup exceeded two-second budget"
+
+
+class ReconstructionController:
+    """One attempt per interaction; generation checks precede any UI acceptance."""
+
+    def __init__(self, worker=None):
+        self.worker = worker or ReconstructionWorker()
+        self.key = self.attempted = self.result = None
+        self.attempted_key = None
+        self.next_id = 1
+        self.status = ReconstructionStatus("idle", "Waiting for confirmed interaction")
+
+    def reset(self):
+        self.worker.reset()
+        self.key = self.attempted = self.result = None
+        self.attempted_key = None
+
+    def update(self, frame, tracking, interaction, covered):
+        if tracking.metadata != interaction.metadata or tracking.metadata != covered.metadata:
+            raise ValueError("Reconstruction inputs must share frame metadata")
+        m = tracking.metadata
+        eligible = (interaction.state in (InteractionState.CONFIRMED, InteractionState.RELEASING)
+                    and interaction.identity_trusted)
+        key = (m.scene_generation, m.width, m.height, m.transform,
+               interaction.interaction_generation, interaction.active_pair) if eligible else None
+        if key != self.key:
+            self.worker.invalidate(key)
+            self.key, self.result = key, None
+            if key is not None and key != self.attempted_key:
+                self.attempted = None
+        completion = self.worker.poll()
+        if completion is not None and completion.request.key == key and completion.request.request_id == self.attempted:
+            self.result = completion
+        if self.result is not None:
+            if self.result.error:
+                self.status = ReconstructionStatus("unavailable", self.result.error)
+            else:
+                self.status = ReconstructionStatus("snapshot-ready", f"Snapshot ready: total {self.result.elapsed_ms:.1f}ms / inference {self.result.inference_ms:.1f}ms")
+        elif key is None:
+            self.status = ReconstructionStatus("idle", "Waiting for confirmed, trusted interaction")
+        elif self.attempted is None:
+            if covered.status in ("covering", "partial") and covered.target_mask.any():
+                request = ReconstructionRequest(self.next_id, m, interaction.interaction_generation,
+                    interaction.active_pair, covered.status, frame, covered.target_mask, time.monotonic())
+                if self.worker.submit(request):
+                    self.attempted = self.next_id
+                    self.attempted_key = key
+                    self.next_id += 1
+                self.status = self.worker.status
+            else:
+                self.status = ReconstructionStatus("waiting-for-mask", "Waiting for usable current target mask")
+        else:
+            self.status = self.worker.status
+            if self.status.state == "idle":
+                self.status = ReconstructionStatus("unavailable", "Snapshot invalidated or discarded; press r for a fresh interaction")
+        return self.result
+
+
+def render_snapshot(result):
+    if result.error or result.source is None or result.prediction is None:
+        raise ValueError("No successful snapshot to preview")
+    pair = np.hstack((result.source, result.prediction))
+    scale = min(1.0, 1200 / pair.shape[1], 560 / pair.shape[0])
+    pair = cv2.resize(pair, (round(pair.shape[1] * scale), round(pair.shape[0] * scale)), interpolation=cv2.INTER_AREA)
+    width = max(960, pair.shape[1])
+    output = np.full((pair.shape[0] + 130, width, 3), 24, np.uint8)
+    output[130:, (width - pair.shape[1]) // 2:(width + pair.shape[1]) // 2] = pair
+    r = result.request
+    lines = ["SOURCE SNAPSHOT (left) | RECONSTRUCTED SNAPSHOT (right)",
+             "SNAPSHOT - NOT LIVE REPLACEMENT | AI-generated, not recovered ground truth",
+             f"Frame {r.metadata.frame_id} | pair {r.pair} | {r.coverage_status} | scene {r.metadata.scene_generation} / interaction {r.interaction_generation}",
+             f"Total {result.elapsed_ms:.1f}ms | inference {result.inference_ms:.1f}ms | close this window to dismiss"]
+    for i, line in enumerate(lines):
+        cv2.putText(output, line, (12, 24 + i * 29), cv2.FONT_HERSHEY_SIMPLEX, .5, (240, 240, 240), 1, cv2.LINE_AA)
+    return output
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--smoke", action="store_true", help="camera-free synthetic request through the real CUDA adapter")
+    parser.add_argument("--timeout", type=float, default=120)
+    args = parser.parse_args(argv)
+    if not args.smoke:
+        parser.error("use --smoke for the camera-free worker check")
+    worker = ReconstructionWorker(ReconstructionConfig(timeout=args.timeout))
+    m = FrameMetadata(1, time.monotonic(), 80, 64)
+    frame = np.full((64, 80, 3), 90, np.uint8)
+    mask = np.zeros((64, 80), bool)
+    mask[18:50, 28:54] = True
+    request = ReconstructionRequest(1, m, 1, (1, 2), "covering", frame, mask, time.monotonic())
+    worker.invalidate(request.key)
+    worker.submit(request)
+    deadline = time.monotonic() + args.timeout + 3
+    try:
+        while time.monotonic() < deadline:
+            result = worker.poll()
+            if result:
+                print(f"request=1 frame=1 scene=0 interaction=1 pair=1/2 status={'unavailable' if result.error else 'snapshot-ready'} total_ms={result.elapsed_ms:.1f} inference_ms={result.inference_ms} size={result.width}x{result.height}")
+                print(result.error or "PASSED real CUDA worker request")
+                return 1 if result.error else 0
+            time.sleep(.02)
+        print("FAILED worker did not report a result before smoke deadline")
+        return 1
+    finally:
+        warning = worker.close()
+        if warning:
+            print(warning)
+
+
+if __name__ == "__main__":
+    mp.freeze_support()
+    raise SystemExit(main())

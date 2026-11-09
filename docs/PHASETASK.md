@@ -452,16 +452,18 @@ Definition evidence: [Technical notes](TECHNICAL.md) contain the initial rule, w
 
 This task exposes integration problems before Phase 3. Full cache behavior and stable output remain Phase 3 work.
 
-- [ ] Wrap the already tested single-frame inference behind one worker using the same application image/mask conventions.
-- [ ] Submit a confirmed interaction's original frame and target mask while the cover remains visible.
-- [ ] Carry frame, scene-generation, and interaction-generation identifiers in the request/result.
-- [ ] Keep one active reconstruction job and at most one newest useful pending request; avoid an unbounded work queue.
-- [ ] Deliver result/error status to the UI without blocking capture or controls.
-- [ ] Reject a late result after mode-off, reset, or a different interaction even if the underlying GPU work could not be canceled.
-- [ ] Demonstrate one successful result arriving, or capture the specific integration failure and recovery plan.
-- [ ] Add a minimal delayed-result check for the stale-generation rejection rule.
+- [x] Wrap the already tested single-frame inference behind one worker using the same application image/mask conventions.
+- [x] Submit a confirmed interaction's original frame and target mask while the cover remains visible. Synthetic/mocked pipeline verified; real participants pending.
+- [x] Carry frame, scene-generation, and interaction-generation identifiers in the request/result.
+- [x] Keep one active reconstruction job and at most one newest useful pending request; avoid an unbounded work queue.
+- [x] Deliver result/error status to the UI without blocking capture or controls. Event-controlled process and mocked UI checks only; live GPU responsiveness pending.
+- [x] Reject a late result after mode-off, reset, or a different interaction even if the underlying GPU work could not be canceled.
+- [x] Demonstrate one successful result arriving, or capture the specific integration failure and recovery plan. Real smoke failed on unavailable CUDA in the local CPU-only PyTorch environment; recovery is documented in the test report.
+- [x] Add a minimal delayed-result check for the stale-generation rejection rule.
 
 **Done when:** The live application can request inference without making the display/control path wait for completion, or the precise blocker is documented before Check-in 2.
+
+**Task 2.6 coding evidence — November 9, 2026 (PHT):** Coding complete; local CUDA integration blocked, with GPU success, live validation, and human review pending. Opt-in `--reconstruct` adds one spawned inference process plus IPC bridge, bounded newest-pending/completion slots, snapshot attribution and stale-result rejection, separate snapshot preview, error/timeout/reset behavior, and bounded cleanup. All 145 tests passed, including 16 new reconstruction checks; direct/package help, compilation, whitespace checks, and synthetic visual inspection passed. The camera-free real-adapter smoke returned exit 1: `ExperimentError: CUDA is unavailable; this experiment requires cuda:0 and will not fall back to CPU`. Local PyTorch is `2.12.1+cpu`; no GPU success or live participant responsiveness is claimed. The documented-blocker branch above is satisfied; demo-laptop verification remains required. No package was installed, dependency changed, or participant media used. See `docs/TEST_REPORT.md`; AI usage: AI-015.
 
 ### Task 2.7 — Calibrate detection and prepare Check-in 2
 

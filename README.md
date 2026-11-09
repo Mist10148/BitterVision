@@ -217,6 +217,28 @@ Performance labels report distinct processed submissions per second over a rolli
 
 **Task 2.5 coding complete; live operator validation, calibration, and human review pending.** See the [operator handoff](docs/TEST_REPORT.md) before claiming hardware performance or team-member usability.
 
+### Asynchronous reconstruction snapshots (Task 2.6)
+
+```powershell
+& .\.venv\Scripts\python.exe scripts\pose_diagnostic.py --index 0 --model lite --reconstruct
+```
+
+`--reconstruct` enables operator mode and adds one local spawned inference process with an IPC bridge thread. The live view continues showing the current cover. Each confirmed interaction requests one original-frame/target-mask snapshot when a trusted nonempty mask is available; partial coverage is explicitly labeled. There is one active job and at most one replaceable newest pending job. Model loading, inference, serialization, and transfers run outside the UI loop. Processing defaults to a 320-pixel long side, aspect-preserving padding, float32, and CUDA only.
+
+Statuses distinguish waiting for mask, queued/running, snapshot ready, and reconstruction unavailable. A successful result opens a separate equal-scale source/result snapshot window with its originating frame/pair/generation and timings. It is **not live replacement** or recovered ground truth. Closing that window dismisses it while live capture continues. Results are never pasted onto newer frames; stable cache/composition remains Phase 3. This mode does not display **PEACE RESTORED**.
+
+Reset, mode-off, sensitivity/scene changes, interaction termination, and identity uncertainty discard pending work and visible snapshots; obsolete active work may finish but its result/error is rejected. Timeout or failure leaves covering usable. Fix the setup and press **r**, then reconfirm, to retry. No automatic retry occurs for the affected interaction. The active timeout is 120 seconds including worker startup/loading; reported total time also includes queue waiting. Shutdown has a two-second worker cleanup budget and reports cleanup failures.
+
+Run a camera-free synthetic request through the real CUDA worker without saving media:
+
+```powershell
+& .\.venv\Scripts\python.exe -m scripts.reconstruction --smoke
+```
+
+The smoke command prints request/frame/generation identifiers, status, dimensions, and total/inference timing; errors return exit code 1. `--timeout` can adjust its timeout. The live worker also exposes timeout/size through `ReconstructionConfig` for code-level configuration.
+
+**Task 2.6 coding complete; local CUDA integration blocked, with GPU success, live validation, and human review pending.** This checkout has `torch==2.12.1+cpu` and CUDA unavailable; the real worker smoke returned `ExperimentError: CUDA is unavailable; this experiment requires cuda:0 and will not fall back to CPU`. Use the documented demo-laptop CUDA environment and verified model/source assets for the pending success check. Do not treat synthetic worker success as real LaMa inference. See [the Task 2.6 report and recovery handoff](docs/TEST_REPORT.md).
+
 ### LaMa checkpoint and inpainting experiment (Task 1.5)
 
 The Task 1.2 import probe failed on November 6, 2026 with `ModuleNotFoundError: No module named 'albumentations'`. Its `bin/predict.py` also explicitly selects CPU and imports the research prediction/training-data stack. Task 1.5 instead loads only the upstream FFC generator architecture from the pinned source checkout and the generator weights from the checkpoint. This uses the existing `.venv` packages and does not install the legacy LaMa requirements or a second OpenCV provider. The old import failure remains in the [Task 1.2 checklist evidence](docs/PHASETASK.md).

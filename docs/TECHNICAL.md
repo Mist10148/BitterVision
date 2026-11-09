@@ -1,6 +1,6 @@
 # Technical Notes
 
-These definitions remain subject to calibration. Tasks 2.1–2.5 implement perception/tracking, current hug evidence, timestamp-based confirmation/release, current-frame selected-pair covering, and the initial operator interface. Reconstruction integration remains a later task.
+These definitions remain subject to calibration. Tasks 2.1–2.6 implement perception/tracking, current hug evidence, timestamp-based confirmation/release, current-frame selected-pair covering, the initial operator interface, and an early asynchronous reconstruction snapshot path. GPU success in the current checkout and stable background caching/composition remain pending.
 
 ## Task 2.1 — Perception and tracking contract
 
@@ -138,6 +138,30 @@ Processed rate is `(distinct submissions - 1) / (last time - first time)` using 
 Confirmation-to-cover is measured once per interaction generation, from confirmation computation to the first completed submission with positive cover alpha. Partial safe coverage counts as first visible cover; an unavailable mask waits for a later usable frame. Invalidated pending generations never produce a late sample. Age and delay histories retain at most 120 samples each for latest/p95 summaries. The main view shows the latest completed metrics, so a sample appears on the next render; latest cover delay can refer to an earlier interaction. The confirmation persistence requirement is not part of this delay. Startup/unavailable samples remain N/A rather than invented zeros.
 
 Synthetic geometry, deterministic clocks, mocked capture/model/HighGUI integration, and rendered-array inspection verify the software contract. Live controls, operator usability, sensitivity calibration, and laptop measurements remain pending in `docs/TEST_REPORT.md`.
+
+## Task 2.6 — Asynchronous reconstruction snapshot contract
+
+`scripts/reconstruction.py` provides `ReconstructionConfig(long_side=320, timeout=120)`, frozen `ReconstructionRequest`, `ReconstructionResult`, and `ReconstructionStatus` records, `ReconstructionWorker.submit/poll/invalidate/reset/close`, and `ReconstructionController.update/reset`. `run_diagnostic(..., reconstruct=False)` and CLI `--reconstruct` opt into the worker and operator presentation. Existing modes do not start a reconstruction worker.
+
+Requests own read-only copies of source-sized uint8 BGR images and nonempty binary target masks. They carry a monotonic submission time, increasing request ID, `FrameMetadata` (including read timestamp, dimensions, transform, scene generation), interaction generation, canonical selected-ID pair, and covering/partial attribution. Results carry the originating request, aligned processing-sized source/prediction BGR arrays, width/height, inference duration, total submission-to-result duration, and optional error. Total time includes queue waiting; the 120-second active-job deadline begins at bridge dispatch and includes process startup, model loading, inference, and transfer.
+
+The application thread copies the snapshot and exchanges bounded in-memory slots under a short condition lock; it does not load models, pickle data, wait for IPC, or join inference during normal processing. One bridge thread owns IPC with a spawned daemon inference process. The child lazily constructs the existing LaMa CUDA model and reuses it across successful requests. Scheduling retains one active request, at most one newest pending request, and one completion slot. Replaced/obsolete waiting work is skipped. The child runs one request at a time; no model service or distributed queue is added.
+
+The engine converts BGR to RGB and binary mask to 0/255 before calling the existing in-memory still adapter. It uses a 320-pixel long side, aspect-preserving resize, modulo-eight symmetric padding, and float32 CUDA inference. The adapter now rejects empty resized masks, wrong prediction shape, and non-finite predictions before uint8 conversion. Existing safe checkpoint loading and source-revision checks remain in place, with no CPU fallback. The bridge validates processing dimensions, uint8 BGR output shapes, and finite nonnegative inference duration. No worker operation writes or uploads media.
+
+### Selection, invalidation, and recovery
+
+The controller requests one snapshot per confirmed/releasing interaction generation at the first trusted, nonempty current target mask. Partial target coverage may submit with a partial label. Missing silhouettes defer submission. It requires matching tracking/interaction/cover frame metadata and never substitutes a historical mask. No movement-based resubmission, cache growth, or live-frame reconstruction is implemented.
+
+The current key combines scene generation, source dimensions/transform, interaction generation, and selected IDs. Inactive states or identity uncertainty invalidate the current key. Key changes clear pending work, completions, and accepted previews; matching current keys and request IDs are required for completion acceptance. Old active computation can finish, but stale successes and errors cannot affect the current UI. Identity recovery within the same interaction does not create a duplicate attempt; explicit reset or a new interaction is required if its result was discarded.
+
+Failure, invalid output, worker exit, or timeout returns an error and blocks resubmission of the affected key until explicit worker reset. The live app's r control resets worker errors/controller state as well as the existing interaction/evidence; reconfirmation then permits a fresh request. Sensitivity and mode controls retain their prior next-frame semantics and invalidate work through the interaction state/generation. A different interaction can request its own snapshot. On close, pending work is cleared, the child is terminated, and bridge/process cleanup has a two-second budget; failure to finish is reported.
+
+### UI and evidence boundary
+
+The operator shows waiting-for-mask, queued/running, snapshot-ready, or unavailable details. Total submission-to-result and adapter inference duration are separate from existing confirmation-to-cover/application-age measurements. Successful results open a distinct snapshot window with equal-scale source/result images and frame, pair, coverage, scene/interaction attribution. Labels explicitly say snapshot, not live replacement, and AI-generated rather than recovered ground truth. Closing the preview dismisses that result; it does not terminate capture or resubmit. Reset/invalidation removes it. Live original/filtered images continue using their current aligned source frame and opaque cover. No **PEACE RESTORED**, cache, reconstruction transitions, or historical-pixel overlay is added.
+
+`python -m scripts.reconstruction --smoke` submits one synthetic request through the real process/adapter, prints identifiers/status/timing, and fails on unavailable CUDA. Local PyTorch is CPU-only; real inference success remains pending on the demo laptop. Event-controlled synthetic processes and mocked UI tests establish bounded scheduling, stale-result rejection, errors, and cleanup behavior, not live GPU responsiveness or reconstruction quality. See `docs/TEST_REPORT.md`.
 
 ## Initial rule and feature contract
 

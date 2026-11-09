@@ -1,0 +1,409 @@
+from contextlib import ExitStack
+from dataclasses import replace
+from functools import partial
+import io
+import multiprocessing as mp
+import os
+import time
+import types
+import unittest
+from unittest.mock import Mock, patch
+
+import cv2
+import numpy as np
+import torch
+
+from scripts.inpaint_experiment import LoadedModel, ExperimentError, run_request
+from scripts.interaction import InteractionState
+from scripts.operator_ui import OperatorControls, OperatorTiming, render_operator
+from scripts.perception import FrameMetadata
+from scripts.reconstruction import (LamaEngine, ReconstructionConfig, ReconstructionController,
+    ReconstructionRequest, ReconstructionResult, ReconstructionStatus, ReconstructionWorker,
+    _validate_payload, render_snapshot)
+from scripts.pose_diagnostic import main, run_diagnostic
+from tests.test_operator_ui import scene
+from tests.test_interaction import synthetic_pose_result
+from tests.test_cover import rectangle
+
+
+def request(identity=1, generation=1):
+    frame = np.full((64, 80, 3), (10, 50, 100), dtype=np.uint8)
+    mask = np.zeros((64, 80), bool)
+    mask[20:40, 30:50] = True
+    return ReconstructionRequest(identity, FrameMetadata(identity, float(identity), 80, 64),
+        generation, (1, 2), "covering", frame, mask, time.monotonic())
+
+
+def payload(req, config):
+    scale = min(1, config.long_side / max(req.metadata.width, req.metadata.height))
+    width, height = max(1, round(req.metadata.width * scale)), max(1, round(req.metadata.height * scale))
+    source = cv2.resize(req.frame, (width, height), interpolation=cv2.INTER_AREA)
+    return source, np.full_like(source, 70), width, height, 2.0
+
+
+class SyntheticEngine:
+    def __call__(self, req, config):
+        return payload(req, config)
+
+
+class FailingEngine:
+    def __init__(self):
+        raise RuntimeError("synthetic model load failure")
+
+
+class InvalidEngine:
+    def __call__(self, req, config):
+        return np.zeros((1, 1)), np.zeros((1, 1)), 1, 1, 0
+
+
+class ExitEngine:
+    def __call__(self, req, config):
+        os._exit(7)
+
+
+class EventEngine:
+    def __init__(self, started, release):
+        self.started, self.release = started, release
+
+    def __call__(self, req, config):
+        self.started.set()
+        self.release.wait(20)
+        return payload(req, config)
+
+
+def wait_result(worker, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = worker.poll()
+        if result is not None:
+            return result
+        time.sleep(.01)
+    raise AssertionError("Worker did not return a completion")
+
+
+class ContractTest(unittest.TestCase):
+    def test_request_owns_immutable_arrays_and_carries_identifiers(self):
+        original = request()
+        frame, mask = original.frame.copy(), original.mask.copy()
+        value = replace(original, frame=frame, mask=mask)
+        frame[:] = 0
+        mask[:] = False
+        self.assertTrue(value.mask.any())
+        self.assertEqual(value.frame[0, 0].tolist(), [10, 50, 100])
+        self.assertFalse(value.frame.flags.writeable)
+        self.assertFalse(value.mask.flags.writeable)
+        self.assertEqual(value.metadata.frame_id, 1)
+        self.assertEqual(value.key[0], 0)
+        self.assertEqual(value.key[-2:], (1, (1, 2)))
+
+    def test_invalid_requests_config_and_payloads(self):
+        good = request()
+        for kwargs in ({"mask": np.zeros((64, 80))}, {"mask": np.ones((64, 80)) * 2},
+                       {"frame": np.zeros((64, 80, 3))}, {"pair": (2, 1)},
+                       {"request_id": 0}, {"coverage_status": "unavailable"}):
+            with self.assertRaises(ValueError):
+                replace(good, **kwargs)
+        for kwargs in ({"timeout": 0}, {"timeout": float("nan")}, {"long_side": 7}):
+            with self.assertRaises(ValueError):
+                ReconstructionConfig(**kwargs)
+        config = ReconstructionConfig()
+        valid = payload(good, config)
+        for invalid in ((valid[0], valid[1], 79, 64, 1),
+                        (valid[0], valid[1].astype(float), 80, 64, 1),
+                        (*valid[:4], float("nan"))):
+            with self.assertRaises(ValueError):
+                _validate_payload(invalid, good, config)
+
+    def test_adapter_color_mask_and_processing_alignment(self):
+        req = request()
+        def run(case, size, loaded, cv, np_module):
+            self.assertEqual(case.image_rgb[0, 0].tolist(), [100, 50, 10])
+            self.assertEqual(set(np.unique(case.mask_gray)), {0, 255})
+            self.assertEqual(size, 320)
+            return 3.5, types.SimpleNamespace(width=80, height=64), case.image_rgb, case.image_rgb
+        with patch("scripts.inpaint_experiment.load_model", return_value=Mock()) as loader, patch(
+                "scripts.inpaint_experiment.run_request", side_effect=run):
+            engine = LamaEngine()
+            output = engine(req, ReconstructionConfig())
+            engine(req, ReconstructionConfig())
+        loader.assert_called_once()
+        np.testing.assert_array_equal(output[0], req.frame)
+        np.testing.assert_array_equal(output[1], req.frame)
+        self.assertEqual(output[2:], (80, 64, 3.5))
+
+    def test_nonfinite_and_wrong_prediction_shape_rejected_before_uint8(self):
+        req = request()
+        case = types.SimpleNamespace(image_rgb=req.frame, mask_gray=req.mask.astype(np.uint8) * 255)
+        for generator in (lambda value: torch.full((1, 3, 64, 80), float("nan")),
+                          lambda value: torch.zeros((1, 3, 64, 79))):
+            loaded = LoadedModel(generator, torch, torch.device("cpu"))
+            with patch.object(torch.cuda, "synchronize"), self.assertRaises(ExperimentError):
+                run_request(case, 320, loaded, cv2, np)
+
+    def test_snapshot_preview_alignment_labels_and_operator_status(self):
+        req = request()
+        result = ReconstructionResult(req, *payload(req, ReconstructionConfig()), 10)
+        with patch.object(cv2, "putText", wraps=cv2.putText) as draw:
+            image = render_snapshot(result)
+        x = (image.shape[1] - 160) // 2
+        np.testing.assert_array_equal(image[130:, x:x + 80], result.source)
+        np.testing.assert_array_equal(image[130:, x + 80:x + 160], result.prediction)
+        for call in draw.call_args_list:
+            text, (tx, _), font, scale = call.args[1:5]
+            self.assertLessEqual(tx + cv2.getTextSize(text, font, scale, 1)[0][0], image.shape[1])
+        self.assertTrue(any("NOT LIVE REPLACEMENT" in call.args[1] for call in draw.call_args_list))
+        frame, tracking, interaction, covered = scene()
+        with patch.object(cv2, "putText", wraps=cv2.putText) as draw:
+            render_operator(frame, tracking, interaction, covered, OperatorControls(), OperatorTiming(),
+                            ReconstructionStatus("unavailable", "CUDA unavailable; press r to retry"))
+        self.assertTrue(any("UNAVAILABLE" in call.args[1] for call in draw.call_args_list))
+        self.assertFalse(any("not connected" in call.args[1] for call in draw.call_args_list))
+
+
+class WorkerTest(unittest.TestCase):
+    def worker(self, **kwargs):
+        worker = ReconstructionWorker(**kwargs)
+        self.addCleanup(worker.close)
+        return worker
+
+    def test_spawned_success_and_bounded_completion_slot(self):
+        worker = self.worker(engine_factory=SyntheticEngine)
+        first = request()
+        worker.invalidate(first.key)
+        self.assertTrue(worker.submit(first))
+        result = wait_result(worker)
+        self.assertIsNone(result.error)
+        self.assertEqual(result.request.metadata, first.metadata)
+        self.assertEqual((result.width, result.height), (80, 64))
+        self.assertIsNone(worker.poll())
+        worker.submit(request(2))
+        for identity in (2, 3):
+            if identity == 3:
+                worker.submit(request(3))
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                with worker._condition:
+                    done = worker._completion is not None and worker._completion.request.request_id == identity
+                if done:
+                    break
+                time.sleep(.01)
+            self.assertTrue(done)
+        # No poll consumed request 2: the one completion slot now contains only request 3.
+        self.assertEqual(worker.poll().request.request_id, 3)
+        self.assertIsNone(worker.poll())
+        self.assertIsNone(worker.close())
+
+    def test_event_blocked_active_newest_pending_and_stale_success(self):
+        ctx = mp.get_context("spawn")
+        started, release = ctx.Event(), ctx.Event()
+        worker = self.worker(engine_factory=partial(EventEngine, started, release))
+        first = request()
+        worker.invalidate(first.key)
+        worker.submit(first)
+        self.assertTrue(started.wait(10))
+        second, third = request(2, 2), request(3, 3)
+        worker.invalidate(second.key)
+        worker.submit(second)
+        worker.invalidate(third.key)
+        worker.submit(third)
+        # Main-thread polls/status reads remain available while real child inference is blocked.
+        for _ in range(50):
+            self.assertIsNone(worker.poll())
+            self.assertEqual(worker.status.state, "queued")
+        with worker._condition:
+            self.assertEqual(worker._active.request_id, 1)
+            self.assertEqual(worker._pending.request_id, 3)
+        release.set()
+        result = wait_result(worker)
+        self.assertEqual(result.request.request_id, 3)
+        self.assertIsNone(result.error)
+        self.assertIsNone(worker.poll())
+
+    def test_stale_error_does_not_poison_new_generation(self):
+        # Use the real bridge but deterministic in-process factory failure result filtering.
+        worker = self.worker(engine_factory=FailingEngine)
+        first, next_request = request(), request(2, 2)
+        worker.invalidate(first.key)
+        worker.submit(first)
+        worker.invalidate(next_request.key)
+        worker.submit(next_request)
+        result = wait_result(worker)
+        self.assertEqual(result.request.key, next_request.key)
+        self.assertIn("synthetic model load failure", result.error)
+        self.assertNotIn(first.key, worker._failed)
+
+    def test_load_invalid_output_exit_latch_and_explicit_reset(self):
+        for factory, text in ((FailingEngine, "model load failure"), (InvalidEngine, "dimensions"), (ExitEngine, "exited")):
+            worker = self.worker(engine_factory=factory)
+            req = request()
+            worker.invalidate(req.key)
+            worker.submit(req)
+            result = wait_result(worker)
+            self.assertIn(text, result.error)
+            self.assertFalse(worker.submit(request(2)))
+            self.assertEqual(worker.status.state, "unavailable")
+            worker.reset()
+            worker.invalidate(req.key)
+            self.assertTrue(worker.submit(request(3)))
+            self.assertIsNotNone(wait_result(worker).error)
+            self.assertIsNone(worker.close())
+
+    def test_timeout_and_shutdown_of_blocked_process(self):
+        ctx = mp.get_context("spawn")
+        started, release = ctx.Event(), ctx.Event()
+        worker = self.worker(config=ReconstructionConfig(timeout=.05),
+                             engine_factory=partial(EventEngine, started, release))
+        req = request()
+        worker.invalidate(req.key)
+        worker.submit(req)
+        self.assertIn("TimeoutError", wait_result(worker).error)
+        worker.close()
+        worker = self.worker(engine_factory=partial(EventEngine, started, release))
+        worker.invalidate(req.key)
+        worker.submit(req)
+        self.assertTrue(started.wait(10))
+        before = time.monotonic()
+        self.assertIsNone(worker.close())
+        self.assertLess(time.monotonic() - before, 2.1)
+        self.assertFalse(worker.submit(request(2)))
+
+
+class ControllerTest(unittest.TestCase):
+    def setUp(self):
+        self.worker = Mock()
+        self.worker.poll.return_value = None
+        self.worker.submit.return_value = True
+        self.worker.status = ReconstructionStatus("running", "Worker running")
+        self.controller = ReconstructionController(self.worker)
+        self.frame, self.tracking, self.interaction, self.cover = scene()
+
+    def update(self, tracking=None, interaction=None, cover=None):
+        return self.controller.update(self.frame, tracking or self.tracking,
+                                      interaction or self.interaction, cover or self.cover)
+
+    def completion(self, error=None):
+        req = self.worker.submit.call_args.args[0]
+        return ReconstructionResult(req, *payload(req, ReconstructionConfig()), 15, error)
+
+    def test_deferred_partial_one_request_and_result_acceptance(self):
+        empty = replace(self.cover, target_mask=np.zeros_like(self.cover.target_mask), status="unavailable")
+        self.update(cover=empty)
+        self.assertEqual(self.controller.status.state, "waiting-for-mask")
+        self.worker.submit.assert_not_called()
+        self.update(cover=replace(self.cover, status="partial"))
+        req = self.worker.submit.call_args.args[0]
+        self.assertEqual(req.coverage_status, "partial")
+        self.update()
+        self.worker.submit.assert_called_once()
+        completion = self.completion()
+        self.worker.poll.return_value = completion
+        self.assertIs(self.update(), completion)
+        self.assertEqual(self.controller.status.state, "snapshot-ready")
+        np.testing.assert_array_equal(self.frame, req.frame)
+
+    def test_stale_success_and_error_after_all_invalidations(self):
+        for error in (None, "late failure"):
+            for change in ("off", "reset", "sensitivity", "scene", "dimensions", "interaction", "pair", "uncertain"):
+                self.setUp()
+                self.update()
+                completion = self.completion(error)
+                tracking, interaction, cover = self.tracking, self.interaction, self.cover
+                if change == "off":
+                    interaction = replace(interaction, state=InteractionState.DISABLED)
+                elif change == "uncertain":
+                    interaction = replace(interaction, identity_trusted=False)
+                elif change in ("reset", "sensitivity", "interaction"):
+                    interaction = replace(interaction, interaction_generation=99)
+                    if change == "reset":
+                        self.controller.reset()
+                elif change == "pair":
+                    interaction = replace(interaction, active_pair=(1, 3))
+                else:
+                    metadata = replace(tracking.metadata, **({"scene_generation": 1} if change == "scene" else {"width": 320}))
+                    tracking, interaction, cover = replace(tracking, metadata=metadata), replace(interaction, metadata=metadata), replace(cover, metadata=metadata)
+                    if change == "dimensions":
+                        self.frame = self.frame[:, :320].copy()
+                        cover = replace(cover, frame=self.frame.copy(), target_mask=cover.target_mask[:, :320])
+                self.worker.poll.return_value = completion
+                self.assertIsNone(self.update(tracking, interaction, cover), change)
+                self.assertNotEqual(self.controller.status.state, "snapshot-ready", change)
+
+    def test_uncertainty_does_not_duplicate_same_interaction_attempt(self):
+        self.update()
+        self.update(interaction=replace(self.interaction, identity_trusted=False))
+        self.update()
+        self.worker.submit.assert_called_once()
+
+    def test_error_retained_until_reset_fresh_confirmation_and_bad_metadata(self):
+        self.update()
+        self.worker.poll.return_value = self.completion("CUDA unavailable")
+        self.update()
+        self.assertEqual(self.controller.status.state, "unavailable")
+        self.update()
+        self.worker.submit.assert_called_once()
+        self.controller.reset()
+        self.worker.poll.return_value = None
+        self.update(interaction=replace(self.interaction, interaction_generation=4))
+        self.assertEqual(self.worker.submit.call_count, 2)
+        with self.assertRaises(ValueError):
+            self.update(interaction=replace(self.interaction, metadata=replace(self.tracking.metadata, frame_id=2)))
+
+
+class DiagnosticTest(unittest.TestCase):
+    def test_cli_enables_reconstruction_without_saving(self):
+        with patch.dict("sys.modules", {"mediapipe": Mock()}), patch(
+                "scripts.pose_diagnostic.run_diagnostic", return_value=0) as runner:
+            self.assertEqual(main(["--reconstruct"]), 0)
+        self.assertTrue(runner.call_args.kwargs["reconstruct"])
+        self.assertFalse(runner.call_args.args[2])
+
+    def test_mocked_pipeline_preview_dismissal_invalidation_and_cleanup(self):
+        with ExitStack() as stack:
+            worker = Mock()
+            worker.poll.return_value = None
+            worker.submit.return_value = True
+            worker.status = ReconstructionStatus("running", "Synthetic inference blocked")
+            worker.close.return_value = None
+            controller = ReconstructionController(worker)
+            stack.enter_context(patch("scripts.pose_diagnostic.ReconstructionController", return_value=controller))
+            model, capture = Mock(), Mock()
+            pose = synthetic_pose_result()
+            pose.segmentation_masks = [rectangle(), rectangle(280)]
+            model.detect_for_video.return_value = pose
+            capture.read.return_value = (True, np.full((480, 640, 3), 123, np.uint8))
+            for name, value in (("_sha256", "checksum"), ("_make_landmarker", model), ("_open_camera", capture)):
+                stack.enter_context(patch("scripts.pose_diagnostic." + name, return_value=value))
+            stack.enter_context(patch("scripts.pose_diagnostic.MODEL_PATHS", {"full": Mock()}))
+            windows = stack.enter_context(patch.object(cv2, "namedWindow"))
+            stack.enter_context(patch.object(cv2, "destroyWindow"))
+            shown = stack.enter_context(patch.object(cv2, "imshow"))
+            stack.enter_context(patch.object(cv2, "createTrackbar"))
+            stack.enter_context(patch.object(cv2, "setTrackbarPos"))
+            stack.enter_context(patch("sys.stdout", new_callable=io.StringIO))
+            keys = iter([-1] * 24 + [ord("r"), -1, ord("q")])
+            frames = [0]
+            def wait(_delay):
+                frames[0] += 1
+                # Simulate a completed result after multiple UI updates while inference was blocked.
+                if frames[0] == 23:
+                    req = worker.submit.call_args.args[0]
+                    worker.poll.return_value = ReconstructionResult(req, *payload(req, ReconstructionConfig()), 30)
+                return next(keys)
+            stack.enter_context(patch.object(cv2, "waitKey", side_effect=wait))
+            stack.enter_context(patch.object(cv2, "getWindowProperty", side_effect=lambda name, prop: -1 if "snapshot" in name else 1))
+            counter = iter(range(10000))
+            clock = lambda: 1_000_000_000 + next(counter) * 16_666_667
+            mp_stub = types.SimpleNamespace(Image=lambda **kw: kw, ImageFormat=types.SimpleNamespace(SRGB="rgb"))
+            self.assertEqual(run_diagnostic(0, "full", False, cv2, mp_stub, np, clock_ns=clock, reconstruct=True), 0)
+            self.assertEqual(capture.read.call_count, 27)
+            self.assertEqual(worker.submit.call_count, 1)
+            self.assertEqual(sum("snapshot" in call.args[0] for call in windows.call_args_list), 1)
+            self.assertEqual(sum("operator" in call.args[0] for call in shown.call_args_list), 27)
+            worker.reset.assert_called_once()
+            worker.close.assert_called_once()
+            capture.release.assert_called_once()
+            model.close.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

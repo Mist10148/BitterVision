@@ -139,7 +139,7 @@ def operator_status(interaction, covered, tracking):
     return "SEARCHING - looking for one qualifying pair"
 
 
-def render_operator(frame, tracking, interaction, covered, controls, timing):
+def render_operator(frame, tracking, interaction, covered, controls, timing, reconstruction=None):
     """Scale only the comparison images; draw readable labels and help afterward."""
     if tracking.metadata != interaction.metadata or tracking.metadata != covered.metadata:
         raise ValueError("Operator views must belong to the same frame")
@@ -165,13 +165,18 @@ def render_operator(frame, tracking, interaction, covered, controls, timing):
     text(f"BITTERVISION | Single Defense Mode: {'OFF' if interaction.state == InteractionState.DISABLED else 'ON'}", 26, scale=0.65)
     text(operator_status(interaction, covered, tracking), 53, scale=0.56, color=(90, 220, 255))
     text(f"Sensitivity: {preset.name} | torso <= {preset.proximity:.2f} / arm <= {preset.arm_distance:.2f} mean torso lengths", 79)
-    text("Presets provisional / uncalibrated | Reconstruction not connected", 103)
+    if reconstruction is None:
+        text("Presets provisional / uncalibrated | Reconstruction not connected", 103)
+    else:
+        text(f"Presets uncalibrated | Reconstruction: {reconstruction.state.upper()} (snapshot only)", 103)
     text(f"Frame {tracking.metadata.frame_id} | Pair {interaction.active_pair} | Debug {'ON' if controls.debug else 'OFF'}", 127)
     text("ORIGINAL", 153, image_x + 8)
     text("FILTERED", 153, image_x + panel_size[0] + 8)
     footer_y = image_y + panel_size[1] + 23
     # Bound text by character wrapping rather than shrinking the whole interface.
     reason = "; ".join(covered.reasons) if covered.status != "inactive" else interaction.reason
+    if reconstruction is not None:
+        reason = reconstruction.detail + " | " + reason
     reason_lines = textwrap.wrap(reason, width=105)[:2]
     for index, line in enumerate(reason_lines):
         text(line, footer_y + index * 22)
