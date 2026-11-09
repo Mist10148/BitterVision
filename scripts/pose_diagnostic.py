@@ -17,11 +17,13 @@ try:
     from .perception import FrameMetadata, ParticipantTracker, adapt_result
     from .hug_evidence import HugEvidenceCalculator
     from .interaction import InteractionMachine
+    from .cover import apply_cover
 except ImportError:
     from preview import _camera_index, _error, _open_camera
     from perception import FrameMetadata, ParticipantTracker, adapt_result
     from hug_evidence import HugEvidenceCalculator
     from interaction import InteractionMachine
+    from cover import apply_cover
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -313,6 +315,23 @@ def _append_interaction_panel(cv2, np, dashboard, interaction, tracking):
     return np.vstack((dashboard, panel))
 
 
+def _prepend_cover_panel(cv2, np, dashboard, frame, covered):
+    """Keep comparison pixels clean; all labels live in separate strips."""
+    height, width = frame.shape[:2]
+    if covered.frame.shape != frame.shape or dashboard.shape[1] != 2 * width:
+        raise ValueError("Cover comparison must use equal source-sized views")
+    strip = np.zeros((90, 2 * width, 3), dtype=np.uint8)
+    message = "EMOTIONAL THREAT DETECTED" if covered.status != "inactive" else "COVER INACTIVE"
+    lines = [f"ORIGINAL | COVERED | Frame {covered.metadata.frame_id}",
+             f"{message} | {covered.status.upper()} | pair={covered.active_pair}",
+             "; ".join(covered.reasons)]
+    for index, line in enumerate(lines):
+        scale = min(0.5, (2 * width - 12) / max(1, cv2.getTextSize(line, cv2.FONT_HERSHEY_SIMPLEX, 1, 1)[0][0]))
+        cv2.putText(strip, line, (6, 20 + index * 27), cv2.FONT_HERSHEY_SIMPLEX,
+                    scale, (255, 255, 255), 1, cv2.LINE_AA)
+    return np.vstack((strip, np.hstack((frame, covered.frame)), dashboard))
+
+
 class _Interval:
     def __init__(self, name, expected):
         self.name = name
@@ -369,7 +388,7 @@ def _save_still(cv2, dashboard, sequence, run_id):
 
 
 def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, tracking=False,
-                   hug_evidence=False, interaction=False):
+                   hug_evidence=False, interaction=False, cover=False):
     clock_ns = clock_ns or time.perf_counter_ns
     model_path = MODEL_PATHS[model_name]
     landmarker = None
@@ -380,9 +399,9 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
     active_interval = None
     start_ns = None
     previous_timestamp_ms = None
-    tracker = ParticipantTracker() if tracking or hug_evidence or interaction else None
-    evidence_calculator = HugEvidenceCalculator() if hug_evidence or interaction else None
-    interaction_machine = InteractionMachine() if interaction else None
+    tracker = ParticipantTracker() if tracking or hug_evidence or interaction or cover else None
+    evidence_calculator = HugEvidenceCalculator() if hug_evidence or interaction or cover else None
+    interaction_machine = InteractionMachine() if interaction or cover else None
     interaction_enabled = True
     pending_reset = False
     last_dashboard = None
@@ -458,6 +477,9 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                         tracked, evidence, enabled=interaction_enabled, reset=pending_reset)
                     pending_reset = False
                     dashboard = _append_interaction_panel(cv2, np, dashboard, interaction_result, tracked)
+                    if cover:
+                        covered = apply_cover(frame, tracked.metadata, tracked, interaction_result)
+                        dashboard = _prepend_cover_panel(cv2, np, dashboard, frame, covered)
                     event = interaction_result.confirmation_event
                     if event is not None:
                         print(f"CONFIRMATION pair={event.pair[0]}/{event.pair[1]} frame={event.metadata.frame_id} "
@@ -535,6 +557,7 @@ def main(argv=None):
     parser.add_argument("--tracking", action="store_true", help="show conservative persistent IDs and uncertain associations")
     parser.add_argument("--hug-evidence", action="store_true", help="show per-pair hug cues (enables tracking; no confirmation)")
     parser.add_argument("--interaction", action="store_true", help="show timed hug states (enables tracking/evidence; d toggles, r resets)")
+    parser.add_argument("--cover", action="store_true", help="cover the confirmed pair (enables tracking/evidence/interaction; d toggles, r resets)")
     args = parser.parse_args(argv)
     try:
         import cv2
@@ -544,7 +567,8 @@ def main(argv=None):
         _error(args.index, f"vision package import failed: {exc}", "Use the project .venv interpreter and install the documented requirements.")
         return 1
     return run_diagnostic(args.index, args.model, args.save_stills, cv2, mp, np,
-                          tracking=args.tracking, hug_evidence=args.hug_evidence, interaction=args.interaction)
+                          tracking=args.tracking, hug_evidence=args.hug_evidence, interaction=args.interaction,
+                          cover=args.cover)
 
 
 if __name__ == "__main__":

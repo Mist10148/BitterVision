@@ -415,19 +415,21 @@ Definition evidence: [Technical notes](TECHNICAL.md) contain the initial rule, w
 
 ### Task 2.4 — Build the selected-participant mask and immediate cover
 
-- [ ] Associate each usable mask with its corresponding track on the same source frame.
-- [ ] Combine only the confirmed pair's masks; never cover every detected person by default.
+- [x] Associate each usable mask with its corresponding track on the same source frame.
+- [x] Combine only the confirmed pair's masks; never cover every detected person by default.
 - [ ] Calibrate small-hole filling, noise removal, and slight dilation at the actual processing resolution.
-- [ ] Use an opaque cover interior and feather only the outer boundary.
-- [ ] Render **EMOTIONAL THREAT DETECTED** immediately after confirmation without waiting for inpainting.
-- [ ] Preserve original pixels outside the effect region and exclude separable bystander pixels.
-- [ ] Keep the current target mask separate from historical mask/cache regions; prevent growing trails as participants move.
-- [ ] Define degraded behavior when identity is trusted but a silhouette is missing; any rectangular fallback must avoid indiscriminate bystander coverage.
-- [ ] Release or expose uncertainty when identity cannot be trusted; do not cover unrelated people from stale guesses.
+- [x] Use an opaque cover interior and feather only the outer boundary.
+- [x] Render **EMOTIONAL THREAT DETECTED** immediately after confirmation without waiting for inpainting.
+- [x] Preserve original pixels outside the effect region and exclude separable bystander pixels. Synthetic/mocked verification only; live mask quality remains pending.
+- [x] Keep the current target mask separate from historical mask/cache regions; prevent growing trails as participants move.
+- [x] Define degraded behavior when identity is trusted but a silhouette is missing; skip missing silhouettes and label partial/unavailable coverage, without rectangles.
+- [x] Release or expose uncertainty when identity cannot be trusted; do not cover unrelated people from stale guesses.
 - [ ] Test body edges, dark/light clothing, arm gaps, motion, separation, and a visible third person.
-- [ ] Add a synthetic compositing check proving outside-mask pixels remain unchanged.
+- [x] Add a synthetic compositing check proving outside-mask pixels remain unchanged.
 
 **Done when:** A supported confirmed interaction produces prompt selected-person covering with documented edge and occlusion limitations.
+
+**Task 2.4 coding evidence — November 9, 2026 (PHT):** Coding complete; live validation and human review pending. `scripts/cover.py` adds current selected-ID masks, independent cleanup, opaque black interiors, outward feathering, conservative bystander guards, and explicit partial/unavailable behavior. Opt-in `--cover` automatically enables the existing pipeline and shows same-frame original/covered views with a separate alert strip. All 113 tests passed, including 17 new synthetic/mocked checks; CLI help, compilation, and whitespace checks passed. No dependencies were added, webcam opened, participant media used, or reconstruction run. Morphology defaults remain uncalibrated; the two unchecked live-validation items remain open. Operator handoff and evidence are in `docs/TEST_REPORT.md`. AI usage: AI-013.
 
 ### Task 2.5 — Build the initial operator interface
 

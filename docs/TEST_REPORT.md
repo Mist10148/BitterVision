@@ -210,4 +210,41 @@ Used the existing Python 3.12.10 test environment. No packages were installed an
 
 ### Remaining validation
 
-Run the interaction diagnostic in the demo environment with the reserved consented hug/negative recordings or staged participants. Measure actual confirmation delays, identity losses, unavailable periods, and release behavior before changing thresholds. The state machine cannot repair false-positive evidence or unvalidated multi-person perception. Phase 1 feasibility, Task 2.1 live tracking trials, Task 2.2 false-positive analysis, and human review remain open. Tasks 2.4/2.6 will connect visual covering and asynchronous reconstruction separately.
+Run the interaction diagnostic in the demo environment with the reserved consented hug/negative recordings or staged participants. Measure actual confirmation delays, identity losses, unavailable periods, and release behavior before changing thresholds. The state machine cannot repair false-positive evidence or unvalidated multi-person perception. Phase 1 feasibility, Task 2.1 live tracking trials, Task 2.2 false-positive analysis, and human review remain open. Task 2.4 below adds covering; asynchronous reconstruction remains Task 2.6.
+
+## Task 2.4 — Selected-participant masks and immediate cover
+
+**Date (PHT):** November 9, 2026
+
+**Status:** Task 2.4 coding complete; live validation and human review pending
+
+**Human reviewer / operator:** Pending
+
+### Implemented behavior and verification
+
+`apply_cover` consumes the original BGR frame with matching perception/interaction metadata. It independently cleans current selected-ID masks, uses opaque interiors with outward feathering, and preserves every zero-alpha source pixel exactly. It keeps no mask history. Trusted confirmed/releasing pairs may render; missing selected silhouettes produce partial/unavailable coverage, and uncertain identities suppress the effect. Non-selected masks, including unassigned observations, supply conservative guards. Unknown non-selected silhouettes suppress coverage rather than risking bystander corruption. Incorrect model attribution remains a limitation.
+
+`--cover` enables tracking/evidence/interaction and presents equal-scale, same-frame original/covered images above existing diagnostic panels. The alert and coverage status are drawn outside source-image pixels. Existing d/r, scenarios, exits, and consent-gated explicit still saving remain supported. Inpainting is not called.
+
+Used the existing project `.venv`; no packages were installed or dependency files changed. All media inputs were synthetic arrays and mocked capture/model results. No webcam, real model inference, participant media, GPU benchmark, or physical edge calibration was used.
+
+| Check | Result | Evidence boundary |
+| --- | --- | --- |
+| `& .\.venv\Scripts\python.exe -m unittest discover -s tests -q` | PASSED — 113 tests | 17 new cover/integration tests plus all 96 existing tests. |
+| Attribution and conservative protection | PASSED | Reordered selected IDs, third-person exclusion, overlapping assigned/unassigned non-target protection and guard, unavailable non-target suppression, and fully blocked effect. |
+| Morphology/composition | PASSED | Inclusive threshold, noise cutoff, enclosed small holes, retained large holes, border foreground/background, empty/full arrays, scale arithmetic, opaque target interiors, outward fractional alpha, exact zero-alpha pixels, and unchanged source/mask arrays. |
+| Failure/state handling | PASSED | Missing/invalid/empty selected masks, absent/new/ambiguous identities, stale metadata, duplicate IDs, malformed pairs, wrong frame dtype, stateless movement without trails, trusted release, real-machine reset/mode-off/release expiry. |
+| Mocked real pipeline | PASSED | Real tracker/evidence/interaction/cover processing over synthetic results: first cover shares the confirmation event's frame metadata; preceding frames are inactive; reset/mode-off clear the effect. Camera/model mocks close once; saving stays disabled. |
+| Comparison panel | PASSED | Source images and underlying dashboard preserved exactly; alert drawn in a separate strip. |
+| Direct and package CLI `--help` | PASSED | Both advertise `--cover` with automatic pipeline enablement and d/r controls. |
+| `python -m py_compile scripts/cover.py scripts/pose_diagnostic.py tests/test_cover.py` | PASSED | New/modified Python files compile. |
+| Diff and new-file whitespace checks | PASSED | No whitespace errors or merge markers. |
+| Live edge/clothing/bystander trials and human review | NOT RUN | Morphology and perception remain uncalibrated. Synthetic same-update activation does not establish measured live confirmation-to-display latency. |
+
+### Operator handoff — live validation still required
+
+1. With consenting participants, run the README `--cover` command using the confirmed camera index and fixed full-body framing. Keep saving disabled unless everyone visible consents to explicit still capture.
+2. Record actual resolution, lighting, framing, model, and defaults. Inspect body edges and arm gaps with both dark and light clothing. Tune small-component/hole areas and dilation/feather radii at that resolution, recording before/after values and visible tradeoffs.
+3. Stage approach, sustained hug, small movement, separation, and re-entry. Verify prompt cover after confirmation, opaque interiors, no historical trails, and clean release/reset/mode-off behavior. Record frame/read-time references and visible failures without claiming sensor-level latency.
+4. Add a visible third person, first separable and then overlapping/crossing the pair. Inspect guard clipping, bystander pixel preservation, and truthful partial/unavailable statuses. Record model attribution failures; do not describe inseparable people as reliably preserved.
+5. Record missing-silhouette and uncertain-identity behavior when observable. Confirm no rectangle or stale mask is substituted. Attach an attributed human review and actual measurements before marking the remaining Task 2.4 checklist items complete.

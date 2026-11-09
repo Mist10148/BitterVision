@@ -1,6 +1,6 @@
 # Technical Notes
 
-These definitions remain subject to calibration. Tasks 2.1–2.3 implement perception/tracking, current hug evidence, and timestamp-based confirmation/release. Covering and reconstruction integration remain later tasks.
+These definitions remain subject to calibration. Tasks 2.1–2.4 implement perception/tracking, current hug evidence, timestamp-based confirmation/release, and current-frame selected-pair covering. Reconstruction integration remains a later task.
 
 ## Task 2.1 — Perception and tracking contract
 
@@ -94,6 +94,30 @@ Interaction generations increase when a candidate starts or state is invalidated
 `--interaction` automatically enables tracking/evidence and starts interaction mode enabled. Keys d/r apply toggle/reset on the next processed frame; both reset the evidence calculator so pre-control movement history cannot immediately qualify. The tracker retains its IDs. The diagnostic displays state, pair, observed progress, identity trust, generation, and reason; confirmation logging is once per event with pair and frame/read-time reference. Existing scenarios, timing, cleanup, and consent-gated still capture are retained. Plain, tracking-only, and evidence-only modes remain independent of this state machine.
 
 Automated tests use synthetic observations and mocked capture/model inputs, including the real tracker/evidence/state-machine pipeline. Real participant trials, calibration, and human review remain pending. The identity-trusted flag is current association information; a retained locked pair never authorizes rendering stale masks.
+
+## Task 2.4 — Current selected-pair cover contract
+
+`scripts/cover.py` provides frozen `CoverConfig` and `CoverResult` records and the stateless `apply_cover(frame, metadata, tracking, interaction, config=None)` function. The input is an original source-sized uint8 BGR frame. All three metadata records must match, including timestamp, sequence, scene generation, dimensions, and transform. Duplicate or invalid assigned track IDs and malformed active pairs raise `ValueError`. Invalid/missing probability masks degrade coverage rather than contributing pixels. Inputs are never modified.
+
+The result carries `metadata`, `interaction_generation`, `active_pair`, a new composited `frame`, boolean `target_mask`, float32 `alpha`, `status`, and `reasons`. Status is `inactive`, `covering`, `partial`, or `unavailable`. No history, previous target regions, cache, or inpainting results are retained. The caller must supply the actual source frame identified by the explicit metadata; array contents alone cannot prove frame provenance.
+
+Only `CONFIRMED` and `RELEASING` states may render. Both selected observations must currently be reliably matched with trusted torso evidence, and `identity_trusted` must be true. No identity is recovered from old masks. Inactive states return an unchanged copy; identity uncertainty immediately suppresses the effect. Release may retain covering only while current identity remains trusted. Reset, mode-off, scene changes, and completed release follow the existing state machine and therefore clear covering on that processed update.
+
+### Provisional morphology and composition
+
+`CoverConfig` exposes `threshold=0.5`, `min_component_area=16`, `max_hole_area=64`, `dilation_radius=2`, and `feather_radius=2`. All are finite and positive; threshold must also be <=1. Reference dimensions are 640×480. Areas multiply by source area / 307200; radii multiply by `min(width/640, height/480)`. Python rounding produces integer values, clamped to at least one pixel. These settings have not been calibrated on participants.
+
+Each selected mask is thresholded inclusively, independently cleaned with 8-connected components, and dilated with an elliptical kernel. Components smaller than the area cutoff are removed; only enclosed background components of at most the hole limit are filled. Background touching any image edge is never filled. Cleaned, dilated selected masks are then unioned. Missing, invalid, below-threshold, or fully removed silhouettes yield partial coverage when the other selected silhouette remains usable, otherwise unavailable coverage. No rectangles are substituted.
+
+All current non-selected masks, including observations without assigned IDs, supply protection. Their thresholded support is dilated by the sum of the scaled dilation and feather radii; it is not noise-filtered. A missing, invalid, or empty non-selected support suppresses covering for that frame. Protection is removed from both target and alpha, with partial status if clipping occurs and unavailable status if no safe effect remains. This conservative policy may leave target fragments visible; it cannot correct incorrect or inseparable model attribution.
+
+Inside the target, alpha is exactly 1. Outside, Euclidean distance `d` from the target gives `max(0, 1-d/(feather_radius+1))` only while `d <= feather_radius`; farther pixels have zero alpha. Black is composited only at positive-alpha pixels with rounded uint8 output. Every zero-alpha pixel is copied exactly. Bystander protection takes precedence over covering and feathering. Moving targets never accumulate old regions.
+
+### Diagnostic integration and evidence boundary
+
+`--cover` enables the existing tracker, evidence calculator, and interaction machine, then composites the confirmation frame in the same iteration. Original and covered source-sized images appear side by side above the diagnostic dashboard. Labels, truthful coverage status/reasons, and **EMOTIONAL THREAT DETECTED** live in a separate strip; complete-dashboard fitting happens last. d/r controls remain next-frame actions, and still saving remains consent-gated and off by default. Previous modes are unchanged. No reconstruction module is called.
+
+Synthetic/mocked checks establish selection, morphology, pixel preservation, same-update activation, and control behavior. No real participant accuracy, physical edge calibration, or measured camera-to-display latency is claimed. Live validation and human review remain pending; see `docs/TEST_REPORT.md`.
 
 #### Initial rule and feature contract
 

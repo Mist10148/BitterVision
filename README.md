@@ -171,6 +171,20 @@ Provisional defaults are 1.5 seconds of observed qualifying evidence, a maximum 
 
 These thresholds remain **uncalibrated**. Automated checks do not establish real hug accuracy. This diagnostic produces states/events only; covering and reconstruction are later tasks. Omit `--interaction` to retain the previous diagnostic modes. Live participant validation and human review remain pending.
 
+### Selected-participant cover diagnostic (Task 2.4)
+
+```powershell
+& .\.venv\Scripts\python.exe scripts\pose_diagnostic.py --index 0 --model lite --cover
+```
+
+`--cover` automatically enables tracking, hug evidence, and timed interaction processing. The equal-scale original and covered views use the same source frame above the existing diagnostic panels. Labels and **EMOTIONAL THREAT DETECTED** appear in a separate strip; the source images contain no added text. Covering begins on the confirmation frame without inpainting. Press **d** to toggle mode or **r** to reset on the next frame. Existing scenario, exit, and consent-gated still keys retain their behavior; saving remains disabled by default.
+
+Only the confirmed pair's current trusted silhouettes are covered, including trusted frames during release. A missing selected silhouette gives `PARTIAL` coverage of the remaining usable silhouette; two missing silhouettes or uncertain identities give `UNAVAILABLE` and an unchanged image. Current non-selected silhouettes, including unassigned observations, are protected with an edge guard. An unavailable non-selected silhouette suppresses the whole cover for that frame. Clipping against a bystander is labeled partial; fully blocked coverage is unavailable. Overlapping or incorrect model masks can still prevent useful covering, and protection does not establish real-world identity accuracy.
+
+`CoverConfig` defaults are probability threshold 0.5, removal of components smaller than 16 pixels, filling enclosed holes up to 64 pixels, 2-pixel dilation, and 2-pixel outer feathering at 640×480. Areas scale with source area; radii scale with the smaller dimension ratio, rounded to at least one pixel. These are **provisional, uncalibrated defaults**. Interiors are opaque black, outside-effect pixels remain exact, and no mask history is accumulated. No reconstruction or cache runs in this mode.
+
+Task 2.4 coding is complete; live validation and human review remain pending. For the operator handoff, see the Task 2.4 checklist in [the test report](docs/TEST_REPORT.md). Automated checks use synthetic images and mocked capture/model inputs only.
+
 ### LaMa checkpoint and inpainting experiment (Task 1.5)
 
 The Task 1.2 import probe failed on November 6, 2026 with `ModuleNotFoundError: No module named 'albumentations'`. Its `bin/predict.py` also explicitly selects CPU and imports the research prediction/training-data stack. Task 1.5 instead loads only the upstream FFC generator architecture from the pinned source checkout and the generator weights from the checkpoint. This uses the existing `.venv` packages and does not install the legacy LaMa requirements or a second OpenCV provider. The old import failure remains in the [Task 1.2 checklist evidence](docs/PHASETASK.md).
