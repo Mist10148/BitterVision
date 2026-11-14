@@ -47,9 +47,10 @@ class ReconstructionRequest:
 
     def __post_init__(self):
         shape = (self.metadata.height, self.metadata.width)
-        if self.frame.dtype != np.uint8 or self.frame.shape != (*shape, 3):
+        if not isinstance(self.frame, np.ndarray) or self.frame.dtype != np.uint8 or self.frame.shape != (*shape, 3) or min(shape) < 8:
             raise ValueError("Snapshot must be a source-sized uint8 BGR image")
-        if self.mask.shape != shape or not np.isin(self.mask, (0, 1)).all() or not self.mask.any():
+        if (not isinstance(self.mask, np.ndarray) or self.mask.dtype not in (np.bool_, np.uint8)
+                or self.mask.shape != shape or not np.isin(self.mask, (0, 1)).all() or not self.mask.any()):
             raise ValueError("Snapshot mask must be source-sized, binary, and nonempty")
         if (type(self.request_id) is not int or self.request_id < 1
                 or type(self.interaction_generation) is not int or self.interaction_generation < 0
@@ -75,9 +76,18 @@ class ReconstructionResult:
     prediction: np.ndarray | None
     width: int
     height: int
-    inference_ms: float | None
+    adapter_ms: float | None
     elapsed_ms: float
     error: str | None = None
+    generated_mask: np.ndarray | None = None
+    transform: dict | None = None
+    provenance: dict | None = None
+    load_ms: float | None = None
+    warmup_ms: float | None = None
+
+    @property
+    def source_age_ms(self):
+        return self.elapsed_ms + (self.request.submitted - self.request.metadata.timestamp) * 1000
 
 
 @dataclass(frozen=True)
@@ -89,19 +99,47 @@ class ReconstructionStatus:
 class LamaEngine:
     def __init__(self):
         try:
-            from .inpaint_experiment import load_model, run_request, CaseInput
+            from .inpaint_experiment import load_model, run_request, CaseInput, model_paths, sha256_file, EXPECTED_LAMA_COMMIT
         except ImportError:
-            from inpaint_experiment import load_model, run_request, CaseInput
+            from inpaint_experiment import load_model, run_request, CaseInput, model_paths, sha256_file, EXPECTED_LAMA_COMMIT
+        started = time.monotonic()
         self.loaded = load_model()
         self.run_request, self.case_type = run_request, CaseInput
+        _, config_path, checkpoint_path = model_paths(Path(__file__).resolve().parents[1] / '.models' / 'big-lama')
+        torch = self.loaded.torch
+        self.provenance = dict(model='Big-LaMa', config_sha256=sha256_file(config_path),
+            checkpoint_sha256=sha256_file(checkpoint_path), source_revision=EXPECTED_LAMA_COMMIT,
+            torch=torch.__version__, cuda=torch.version.cuda, device=str(self.loaded.device),
+            device_name=torch.cuda.get_device_name(self.loaded.device), precision='float32',
+            numpy=np.__version__, opencv=cv2.__version__)
+        self.load_ms = (time.monotonic() - started) * 1000
+        self.warmup_ms = None
+
+    def warmup(self, request, config):
+        image = np.zeros_like(request.frame)
+        mask = np.zeros(request.mask.shape, np.uint8)
+        mask[::2, ::2] = 255
+        case = self.case_type('warmup', Path('synthetic'), Path('synthetic'), image, mask)
+        started = time.monotonic()
+        self.run_request(case, config.long_side, self.loaded, cv2, np)
+        self.warmup_ms = (time.monotonic() - started) * 1000
 
     def __call__(self, request, config):
         image = cv2.cvtColor(request.frame, cv2.COLOR_BGR2RGB)
         mask = request.mask.astype(np.uint8) * 255
         case = self.case_type("worker_snapshot", Path("memory-source"), Path("memory-mask"), image, mask)
-        elapsed, prepared, _raw, composite = self.run_request(case, config.long_side, self.loaded, cv2, np)
-        source = cv2.resize(request.frame, (prepared.width, prepared.height), interpolation=cv2.INTER_AREA)
-        return source, cv2.cvtColor(composite, cv2.COLOR_RGB2BGR), prepared.width, prepared.height, elapsed
+        elapsed, prepared, raw, _composite = self.run_request(case, config.long_side, self.loaded, cv2, np)
+        size = (request.metadata.width, request.metadata.height)
+        generated = cv2.resize(prepared.mask[:prepared.height, :prepared.width], size, interpolation=cv2.INTER_NEAREST).astype(bool) & request.mask.astype(bool)
+        if not generated.any():
+            raise ValueError('Target mask has no supported pixels after restoration')
+        prediction = request.frame.copy()
+        restored = cv2.resize(cv2.cvtColor(raw, cv2.COLOR_RGB2BGR), size, interpolation=cv2.INTER_NEAREST)
+        prediction[generated] = restored[generated]
+        transform = dict(source=size, resized=(prepared.width, prepared.height),
+            padded=(prepared.padded_width, prepared.padded_height),
+            scale=(prepared.width / size[0], prepared.height / size[1]), padding=(0, 0, prepared.padded_width - prepared.width, prepared.padded_height - prepared.height))
+        return request.frame.copy(), prediction, *size, elapsed, generated, transform, self.provenance, self.load_ms, self.warmup_ms
 
 
 def _child(requests, responses, engine_factory):
@@ -114,6 +152,8 @@ def _child(requests, responses, engine_factory):
         try:
             if engine is None:
                 engine = engine_factory()
+                if hasattr(engine, 'warmup'):
+                    engine.warmup(request, config)
             responses.put((engine(request, config), None))
         except Exception as exc:
             responses.put((None, f"{type(exc).__name__}: {exc}. Check CUDA/model setup; press r to retry after fixing it."))
@@ -121,17 +161,32 @@ def _child(requests, responses, engine_factory):
 
 
 def _validate_payload(payload, request, config):
-    source, prediction, width, height, inference = payload
+    if not isinstance(payload, tuple) or len(payload) != 10:
+        raise ValueError('Worker output dimensions or contract are invalid')
+    source, prediction, width, height, adapter, generated, transform, provenance, load_ms, warmup_ms = payload
     scale = min(1.0, config.long_side / max(request.metadata.width, request.metadata.height))
     expected = (max(1, round(request.metadata.width * scale)), max(1, round(request.metadata.height * scale)))
-    if (width, height) != expected:
-        raise ValueError("Worker output dimensions do not match request preprocessing")
+    if (width, height) != (request.metadata.width, request.metadata.height):
+        raise ValueError("Worker output dimensions do not match source")
     for value in (source, prediction):
         if not isinstance(value, np.ndarray) or value.dtype != np.uint8 or value.shape != (height, width, 3):
             raise ValueError("Worker output must be aligned uint8 BGR images")
-    if not math.isfinite(inference) or inference < 0:
-        raise ValueError("Invalid worker inference duration")
-    return source, prediction, width, height, inference
+    if not isinstance(generated, np.ndarray) or generated.dtype != np.bool_ or generated.shape != (height, width) or not generated.any() or np.any(generated & ~request.mask.astype(bool)):
+        raise ValueError('Invalid generated region')
+    resized_mask = cv2.resize(request.mask.astype(np.uint8), expected, interpolation=cv2.INTER_NEAREST)
+    expected_mask = cv2.resize(resized_mask, (width, height), interpolation=cv2.INTER_NEAREST).astype(bool) & request.mask.astype(bool)
+    if not np.array_equal(generated, expected_mask):
+        raise ValueError('Generated region does not match inference mask')
+    padded = tuple((v + 7) // 8 * 8 for v in expected)
+    expected_transform = dict(source=(width, height), resized=expected, padded=padded,
+        scale=(expected[0] / width, expected[1] / height), padding=(0, 0, padded[0] - expected[0], padded[1] - expected[1]))
+    if transform != expected_transform or not isinstance(provenance, dict) or not all(isinstance(provenance.get(k), str) and provenance[k] for k in ('model', 'config_sha256', 'checkpoint_sha256', 'source_revision', 'torch', 'cuda', 'device', 'device_name', 'precision', 'numpy', 'opencv')):
+        raise ValueError('Invalid reconstruction transform or provenance')
+    if any(not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0 for v in (adapter, load_ms, warmup_ms)):
+        raise ValueError('Invalid worker duration')
+    if not np.array_equal(source, request.frame) or not np.array_equal(prediction[~generated], source[~generated]):
+        raise ValueError('Worker output is inconsistent with source or generated region')
+    return payload
 
 
 class ReconstructionWorker:
@@ -144,6 +199,7 @@ class ReconstructionWorker:
         self._stop = threading.Event()
         self._pending = self._active = self._completion = None
         self._key = None
+        self._epoch = 0
         self._failed = set()
         self._process = None
         self._thread = threading.Thread(target=self._bridge, name="reconstruction-ipc", daemon=True)
@@ -151,11 +207,13 @@ class ReconstructionWorker:
 
     def invalidate(self, key=None):
         with self._condition:
+            self._epoch += 1
             self._key = key
             self._pending = self._completion = None
 
     def reset(self):
         with self._condition:
+            self._epoch += 1
             self._failed.clear()
             self._key = None
             self._pending = self._completion = None
@@ -197,6 +255,7 @@ class ReconstructionWorker:
                     if request.key != self._key or request.key in self._failed:
                         continue
                     self._active = request
+                    epoch = self._epoch
                 error, payload = None, None
                 try:
                     started = time.monotonic()
@@ -237,12 +296,12 @@ class ReconstructionWorker:
                     if process is not None and process.is_alive():
                         process.terminate()
                         process.join(timeout=.2)
-                    payload = (None, None, 0, 0, None)
-                result = ReconstructionResult(request, *payload,
-                                              (time.monotonic() - request.submitted) * 1000, error)
+                    payload = (None, None, 0, 0, None, None, None, None, None, None)
+                result = ReconstructionResult(request, *payload[:5],
+                    (time.monotonic() - request.submitted) * 1000, error, *payload[5:])
                 with self._condition:
                     self._active = None
-                    if request.key == self._key:
+                    if request.key == self._key and epoch == self._epoch:
                         self._completion = result
                         if error:
                             self._failed.add(request.key)
@@ -311,7 +370,7 @@ class ReconstructionController:
             if self.result.error:
                 self.status = ReconstructionStatus("unavailable", self.result.error)
             else:
-                self.status = ReconstructionStatus("snapshot-ready", f"Snapshot ready: total {self.result.elapsed_ms:.1f}ms / inference {self.result.inference_ms:.1f}ms")
+                self.status = ReconstructionStatus("snapshot-ready", f"Snapshot ready: total {self.result.elapsed_ms:.1f}ms / adapter {self.result.adapter_ms:.1f}ms")
         elif key is None:
             self.status = ReconstructionStatus("idle", "Waiting for confirmed, trusted interaction")
         elif self.attempted is None:
@@ -339,13 +398,14 @@ def render_snapshot(result):
     scale = min(1.0, 1200 / pair.shape[1], 560 / pair.shape[0])
     pair = cv2.resize(pair, (round(pair.shape[1] * scale), round(pair.shape[0] * scale)), interpolation=cv2.INTER_AREA)
     width = max(960, pair.shape[1])
-    output = np.full((pair.shape[0] + 130, width, 3), 24, np.uint8)
-    output[130:, (width - pair.shape[1]) // 2:(width + pair.shape[1]) // 2] = pair
+    output = np.full((pair.shape[0] + 160, width, 3), 24, np.uint8)
+    output[160:, (width - pair.shape[1]) // 2:(width + pair.shape[1]) // 2] = pair
     r = result.request
     lines = ["SOURCE SNAPSHOT (left) | RECONSTRUCTED SNAPSHOT (right)",
              "SNAPSHOT - NOT LIVE REPLACEMENT | AI-generated, not recovered ground truth",
-             f"Frame {r.metadata.frame_id} | pair {r.pair} | {r.coverage_status} | scene {r.metadata.scene_generation} / interaction {r.interaction_generation}",
-             f"Total {result.elapsed_ms:.1f}ms | inference {result.inference_ms:.1f}ms | close this window to dismiss"]
+             f"Request {r.request_id} | frame {r.metadata.frame_id} @ {r.metadata.timestamp:.3f}s | pair {r.pair} | {r.coverage_status}",
+             f"Scene {r.metadata.scene_generation} | interaction {r.interaction_generation} | generated pixels {result.generated_mask.sum()} | {result.provenance['model']}",
+             f"Total {result.elapsed_ms:.1f}ms | adapter {result.adapter_ms:.1f}ms | source age {result.source_age_ms:.1f}ms"]
     for i, line in enumerate(lines):
         cv2.putText(output, line, (12, 24 + i * 29), cv2.FONT_HERSHEY_SIMPLEX, .5, (240, 240, 240), 1, cv2.LINE_AA)
     return output
@@ -371,7 +431,7 @@ def main(argv=None):
         while time.monotonic() < deadline:
             result = worker.poll()
             if result:
-                print(f"request=1 frame=1 scene=0 interaction=1 pair=1/2 status={'unavailable' if result.error else 'snapshot-ready'} total_ms={result.elapsed_ms:.1f} inference_ms={result.inference_ms} size={result.width}x{result.height}")
+                print(f"request=1 frame=1 scene=0 interaction=1 pair=1/2 status={'unavailable' if result.error else 'snapshot-ready'} total_ms={result.elapsed_ms:.1f} adapter_ms={result.adapter_ms} size={result.width}x{result.height}")
                 print(result.error or "PASSED real CUDA worker request")
                 return 1 if result.error else 0
             time.sleep(.02)

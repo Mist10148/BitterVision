@@ -344,3 +344,86 @@ This is a recorded environment blocker, not an inpainting latency benchmark. The
 3. During slow inference, exercise mode-off, reset, sensitivity changes, separation, and a new interaction. Confirm stale snapshots/errors never appear; only the newest useful waiting interaction is processed. Observe bystander/uncertain-mask behavior and record frame/generation references.
 4. Close the snapshot preview and confirm capture continues without reissuing that interaction. On reconstruction error, fix the cause and press r, then reconfirm. Record timeout/failure recovery without unlimited retries.
 5. Quit while inference is active via q/Esc/main close/Ctrl+C and relaunch. Verify camera/GPU process release and record any cleanup warning. Add attributed human review and live processed-update/latency measurements before claiming successful GPU integration or live responsiveness. Full cache/validity/live composition remains Phase 3.
+
+
+## Task 3.1 — source-aligned reconstruction contract
+
+**Date (PHT):** November 15, 2026. **Human review:** pending. The prior Task 2.6 CPU-only failure is historical; this checkout now has CUDA available. No participant images or recordings were used.
+
+- **PASSED** `& .\.venv\Scripts\python.exe -m unittest discover -s tests -v`: 148 tests, OK, including source ownership, asymmetric geometry, thin-mask loss, non-finite prediction, painted-cover distinction, stale results, warm-up failure/restart and bounded shutdown.
+- **PASSED** `& .\.venv\Scripts\python.exe -m pip check`: No broken requirements found.
+- **PASSED** `& .\.venv\Scripts\python.exe scripts\check_environment.py gpu`: CUDA available; NVIDIA GeForce RTX 4050 Laptop GPU; tensor result 36.
+- **PASSED** `& .\.venv\Scripts\python.exe -m scripts.reconstruction --smoke`: 80×64 output, 20187.0 ms total, 41.85 ms adapter, real CUDA inference.
+- **PASSED** `& .\.venv\Scripts\python.exe scripts\pose_diagnostic.py --help` and `& .\.venv\Scripts\python.exe -m scripts.pose_diagnostic --help`: both displayed CLI help.
+- **PASSED** `git diff --check`: no whitespace errors. **PASSED** `git status --short --branch`: `main...origin/main`, with the eight Task 3.1 source, test and documentation files modified.
+- **PASSED** repeated synthetic jobs through one resident CUDA worker: source/output 641×479; resized 320×239; padded 320×240; 44,319 generated pixels, all within the source mask, with source pixels preserved outside. Total/adapter milliseconds: cold 8454.0/45.6, warm 63.0/40.8 and 62.0/48.2. One load was 6109.0 ms including provenance hashes; one synthetic warm-up was 453.0 ms. Cleanup returned no warning. Timings are samples, not performance guarantees.
+- **COULD-NOT-RUN** interactive camera/participant quality and usability trial: no consented participants or operator trial was available. Rerun `& .\.venv\Scripts\python.exe scripts\pose_diagnostic.py --index 0 --model lite --reconstruct` with consent and assess the live path.
+
+Actual SHA-256: config `4FDEED49926E13B101C4DD9E193ACEC9E58677DFDB4BA49DD6A3A8927964E2A7`; checkpoint `FCCB7ADFFD53EC0974EE5503C3731C2C2F1E7E07856FD9228CDCC0B46FD5D423`; archive `F1B358CA24093B93A106183B98A3DEA6E8ED09F3B43EA7251EB2C81E7B4575F6`. Source revision `786f5936b27fb3dacd2b1ad799e4de968ea697e7`; selected archive revision and unresolved checkpoint terms are documented in Task 1.5 above. Python 3.12.10, PyTorch 2.12.1+cu132, CUDA 13.2, NumPy 2.5.4, OpenCV 5.0.0, FP32, cuda:0.
+
+The following `pip freeze` records the tested environment, but is not a verified clean-install lock; the environment-pinning checkbox remains open until clean reproduction is verified.
+
+```text
+absl-py==2.5.1
+aiohappyeyeballs==2.7.1
+aiohttp==3.14.5
+aiosignal==1.4.0
+antlr4-python3-runtime==4.9.3
+attrs==26.1.0
+certifi==2026.10.23
+cffi==2.1.1
+cloudpickle==3.1.2
+colorama==0.4.6
+contourpy==1.4.0
+cycler==0.12.1
+easydict==1.9
+filelock==4.2.4
+flatbuffers==25.12.19
+fonttools==4.68.0
+frozenlist==1.8.0
+fsspec==2026.9.0
+hydra-core==1.3.8
+idna==3.20
+ImageIO==2.38.1
+Jinja2==3.1.6
+joblib==1.6.0
+kiwisolver==1.5.1
+kornia==0.9.0
+kornia_rs==0.2.0
+lazy-loader==0.6
+lightning-utilities==0.15.3
+MarkupSafe==3.0.3
+matplotlib==3.11.2
+mediapipe==1.2.2
+mpmath==1.3.0
+multidict==7.2.1
+narwhals==2.28.0
+networkx==3.7
+numpy==2.5.4
+omegaconf==2.3.1
+opencv-contrib-python==5.0.0.93
+packaging==26.3
+pandas==3.1.1
+pillow==13.0.0
+propcache==0.5.4
+pycparser==3.12
+pyparsing==3.3.3
+python-dateutil==4.0.0
+pytorch-lightning==2.6.6
+PyYAML==6.0.3
+scikit-image==0.26.0
+scikit-learn==1.9.1
+scipy==1.18.1
+setuptools==78.1.0
+sounddevice==0.5.6
+sympy==1.14.0
+threadpoolctl==3.8.0
+tifffile==2026.10.15
+torch==2.12.1+cu132
+torchmetrics==1.9.0
+torchvision==0.27.1+cu132
+tqdm==4.70.1
+typing_extensions==4.16.0
+tzdata==2026.6
+yarl==1.25.1
+```

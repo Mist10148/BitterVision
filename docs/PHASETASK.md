@@ -496,17 +496,19 @@ This task exposes integration problems before Phase 3. Full cache behavior and s
 
 ### Task 3.1 — Complete the reconstruction request/result contract
 
-- [ ] Load the selected model once and warm it up deliberately; avoid loading weights for every event.
-- [ ] Validate original image, selected mask, dimensions, mask meaning, and numeric range before inference.
-- [ ] Preserve enough surrounding scene context for reconstruction; record any crop-to-frame transform if cropping is used.
-- [ ] Restore generated output to source coordinates after resizing/padding and validate shape and finite pixel values.
-- [ ] Preserve job identity, scene generation, interaction generation, source time, and generated-region metadata with the result.
+- [x] Load the selected model once and warm it up deliberately; avoid loading weights for every event.
+- [x] Validate original image, selected mask, dimensions, mask meaning, and numeric range before inference.
+- [x] Preserve enough surrounding scene context for reconstruction; record any crop-to-frame transform if cropping is used.
+- [x] Restore generated output to source coordinates after resizing/padding and validate shape and finite pixel values.
+- [x] Preserve job identity, scene generation, interaction generation, source time, and generated-region metadata with the result.
 - [ ] Verify the actual selected model/checkpoint/runtime in the model inventory and pin the tested environment.
-- [ ] Confirm the job uses the original frame, not the already painted-over display frame.
-- [ ] Confirm no required empty-scene input or silent prerecorded background is used.
-- [ ] Measure request-to-usable-output latency including preprocessing, device transfer, inference, and output conversion.
+- [x] Confirm the job uses the original frame, not the already painted-over display frame.
+- [x] Confirm no required empty-scene input or silent prerecorded background is used.
+- [x] Measure request-to-usable-output latency including preprocessing, device transfer, inference, and output conversion.
 
 **Done when:** A valid inference result is usable in the application's coordinate system with traceable timing and provenance.
+
+**November 15 evidence:** Eight items have synthetic software and CUDA evidence in `docs/TEST_REPORT.md`. The environment inventory is recorded, but a complete installable dependency lock is not established: create and verify one in a clean environment before checking the remaining item. Participant-image quality, live usability and human review remain pending.
 
 ### Task 3.2 — Implement the background cache and validity mask
 

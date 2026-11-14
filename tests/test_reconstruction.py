@@ -37,8 +37,22 @@ def request(identity=1, generation=1):
 def payload(req, config):
     scale = min(1, config.long_side / max(req.metadata.width, req.metadata.height))
     width, height = max(1, round(req.metadata.width * scale)), max(1, round(req.metadata.height * scale))
-    source = cv2.resize(req.frame, (width, height), interpolation=cv2.INTER_AREA)
-    return source, np.full_like(source, 70), width, height, 2.0
+    source = req.frame.copy()
+    prediction = source.copy()
+    prediction[req.mask.astype(bool)] = 70
+    padded = ((width + 7) // 8 * 8, (height + 7) // 8 * 8)
+    transform = dict(source=(req.metadata.width, req.metadata.height), resized=(width, height), padded=padded,
+        scale=(width / req.metadata.width, height / req.metadata.height), padding=(0, 0, padded[0] - width, padded[1] - height))
+    region = cv2.resize(cv2.resize(req.mask.astype(np.uint8), (width, height), interpolation=cv2.INTER_NEAREST),
+                        (req.metadata.width, req.metadata.height), interpolation=cv2.INTER_NEAREST).astype(bool) & req.mask.astype(bool)
+    prediction[~region] = source[~region]
+    provenance = {key: 'synthetic' for key in ('model', 'config_sha256', 'checkpoint_sha256', 'source_revision', 'torch', 'cuda', 'device', 'device_name', 'precision', 'numpy', 'opencv')}
+    return source, prediction, req.metadata.width, req.metadata.height, 2.0, region, transform, provenance, 1.0, 1.0
+
+
+def result_for(req, elapsed=10, error=None):
+    values = payload(req, ReconstructionConfig())
+    return ReconstructionResult(req, *values[:5], elapsed, error, *values[5:])
 
 
 class SyntheticEngine:
@@ -68,6 +82,22 @@ class EventEngine:
     def __call__(self, req, config):
         self.started.set()
         self.release.wait(20)
+        return payload(req, config)
+
+
+class WarmEngine:
+    def __init__(self, loads, warms, fail):
+        with loads.get_lock():
+            loads.value += 1
+        self.warms, self.fail = warms, fail
+
+    def warmup(self, req, config):
+        with self.warms.get_lock():
+            self.warms.value += 1
+        if self.fail.value:
+            raise RuntimeError('synthetic warmup failure')
+
+    def __call__(self, req, config):
         return payload(req, config)
 
 
@@ -108,9 +138,9 @@ class ContractTest(unittest.TestCase):
                 ReconstructionConfig(**kwargs)
         config = ReconstructionConfig()
         valid = payload(good, config)
-        for invalid in ((valid[0], valid[1], 79, 64, 1),
-                        (valid[0], valid[1].astype(float), 80, 64, 1),
-                        (*valid[:4], float("nan"))):
+        for invalid in ((valid[0], valid[1], 79, 64, *valid[4:]),
+                        (valid[0], valid[1].astype(float), *valid[2:]),
+                        (*valid[:4], float("nan"), *valid[5:])):
             with self.assertRaises(ValueError):
                 _validate_payload(invalid, good, config)
 
@@ -120,16 +150,14 @@ class ContractTest(unittest.TestCase):
             self.assertEqual(case.image_rgb[0, 0].tolist(), [100, 50, 10])
             self.assertEqual(set(np.unique(case.mask_gray)), {0, 255})
             self.assertEqual(size, 320)
-            return 3.5, types.SimpleNamespace(width=80, height=64), case.image_rgb, case.image_rgb
-        with patch("scripts.inpaint_experiment.load_model", return_value=Mock()) as loader, patch(
-                "scripts.inpaint_experiment.run_request", side_effect=run):
-            engine = LamaEngine()
-            output = engine(req, ReconstructionConfig())
-            engine(req, ReconstructionConfig())
-        loader.assert_called_once()
+            return 3.5, types.SimpleNamespace(width=80, height=64, padded_width=80, padded_height=64, mask=case.mask_gray), case.image_rgb, case.image_rgb
+        engine = LamaEngine.__new__(LamaEngine)
+        engine.loaded, engine.case_type, engine.run_request = Mock(), __import__('scripts.inpaint_experiment', fromlist=['CaseInput']).CaseInput, run
+        engine.provenance, engine.load_ms, engine.warmup_ms = {'model': 'test'}, 1, 1
+        output = engine(req, ReconstructionConfig())
         np.testing.assert_array_equal(output[0], req.frame)
         np.testing.assert_array_equal(output[1], req.frame)
-        self.assertEqual(output[2:], (80, 64, 3.5))
+        self.assertEqual(output[2:5], (80, 64, 3.5))
 
     def test_nonfinite_and_wrong_prediction_shape_rejected_before_uint8(self):
         req = request()
@@ -140,14 +168,41 @@ class ContractTest(unittest.TestCase):
             with patch.object(torch.cuda, "synchronize"), self.assertRaises(ExperimentError):
                 run_request(case, 320, loaded, cv2, np)
 
+    def test_asymmetric_restoration_and_lost_thin_mask(self):
+        from scripts.inpaint_experiment import CaseInput, resize_and_pad
+        frame = np.full((101, 173, 3), (3, 4, 5), np.uint8)
+        mask = np.zeros((101, 173), np.uint8)
+        mask[12:70, 51:120] = 1
+        req = ReconstructionRequest(1, FrameMetadata(1, 1., 173, 101), 1, (1, 2), 'partial', frame, mask, time.monotonic())
+        engine = LamaEngine.__new__(LamaEngine)
+        engine.case_type, engine.loaded = CaseInput, None
+        engine.provenance, engine.load_ms, engine.warmup_ms = {'model': 'test'}, 1, 1
+        def run(case, size, *args):
+            prepared = resize_and_pad(case.image_rgb, case.mask_gray, size, cv2, np)
+            if not prepared.mask.any():
+                raise ValueError('empty at processing resolution')
+            raw = np.full((prepared.height, prepared.width, 3), (30, 20, 10), np.uint8)
+            return 1., prepared, raw, raw
+        engine.run_request = run
+        output = engine(req, ReconstructionConfig(long_side=80))
+        self.assertEqual(output[6]['resized'], (80, 47))
+        self.assertEqual(output[6]['padded'], (80, 48))
+        self.assertEqual(output[1].shape, frame.shape)
+        self.assertTrue(output[5].any())
+        self.assertTrue(np.all(output[1][output[5]] == (10, 20, 30)))
+        np.testing.assert_array_equal(output[1][~output[5]], frame[~output[5]])
+        thin = np.zeros_like(mask); thin[1, 1] = 1
+        with self.assertRaisesRegex(ValueError, 'empty'):
+            engine(replace(req, mask=thin), ReconstructionConfig(long_side=80))
+
     def test_snapshot_preview_alignment_labels_and_operator_status(self):
         req = request()
-        result = ReconstructionResult(req, *payload(req, ReconstructionConfig()), 10)
+        result = result_for(req)
         with patch.object(cv2, "putText", wraps=cv2.putText) as draw:
             image = render_snapshot(result)
         x = (image.shape[1] - 160) // 2
-        np.testing.assert_array_equal(image[130:, x:x + 80], result.source)
-        np.testing.assert_array_equal(image[130:, x + 80:x + 160], result.prediction)
+        np.testing.assert_array_equal(image[160:, x:x + 80], result.source)
+        np.testing.assert_array_equal(image[160:, x + 80:x + 160], result.prediction)
         for call in draw.call_args_list:
             text, (tx, _), font, scale = call.args[1:5]
             self.assertLessEqual(tx + cv2.getTextSize(text, font, scale, 1)[0][0], image.shape[1])
@@ -192,6 +247,34 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(worker.poll().request.request_id, 3)
         self.assertIsNone(worker.poll())
         self.assertIsNone(worker.close())
+
+    def test_warmup_once_and_failed_warmup_restarts(self):
+        ctx = mp.get_context('spawn')
+        loads, warms, fail = ctx.Value('i', 0), ctx.Value('i', 0), ctx.Value('i', 0)
+        worker = self.worker(engine_factory=partial(WarmEngine, loads, warms, fail))
+        req = request(); worker.invalidate(req.key)
+        for i in (1, 2):
+            worker.submit(request(i)); self.assertIsNone(wait_result(worker).error)
+        self.assertEqual((loads.value, warms.value), (1, 1))
+        worker.close()
+        fail.value = 1
+        worker = self.worker(engine_factory=partial(WarmEngine, loads, warms, fail))
+        worker.invalidate(req.key); worker.submit(req)
+        self.assertIn('warmup failure', wait_result(worker).error)
+        fail.value = 0; worker.reset(); worker.invalidate(req.key); worker.submit(request(3))
+        self.assertIsNone(wait_result(worker).error)
+        self.assertEqual((loads.value, warms.value), (3, 3))
+
+    def test_reset_rejects_active_result_even_when_key_reused(self):
+        ctx = mp.get_context('spawn'); started, release = ctx.Event(), ctx.Event()
+        worker = self.worker(engine_factory=partial(EventEngine, started, release))
+        req = request(); worker.invalidate(req.key); worker.submit(req)
+        self.assertTrue(started.wait(10))
+        worker.reset(); worker.invalidate(req.key); release.set()
+        deadline = time.monotonic() + 5
+        while worker._active is not None and time.monotonic() < deadline:
+            time.sleep(.01)
+        self.assertIsNone(worker.poll())
 
     def test_event_blocked_active_newest_pending_and_stale_success(self):
         ctx = mp.get_context("spawn")
@@ -283,7 +366,7 @@ class ControllerTest(unittest.TestCase):
 
     def completion(self, error=None):
         req = self.worker.submit.call_args.args[0]
-        return ReconstructionResult(req, *payload(req, ReconstructionConfig()), 15, error)
+        return result_for(req, 15, error)
 
     def test_deferred_partial_one_request_and_result_acceptance(self):
         empty = replace(self.cover, target_mask=np.zeros_like(self.cover.target_mask), status="unavailable")
@@ -300,6 +383,8 @@ class ControllerTest(unittest.TestCase):
         self.assertIs(self.update(), completion)
         self.assertEqual(self.controller.status.state, "snapshot-ready")
         np.testing.assert_array_equal(self.frame, req.frame)
+        self.assertFalse(np.array_equal(self.frame, self.cover.frame))
+        np.testing.assert_array_equal(req.mask, self.cover.target_mask)
 
     def test_stale_success_and_error_after_all_invalidations(self):
         for error in (None, "late failure"):
@@ -387,7 +472,7 @@ class DiagnosticTest(unittest.TestCase):
                 # Simulate a completed result after multiple UI updates while inference was blocked.
                 if frames[0] == 23:
                     req = worker.submit.call_args.args[0]
-                    worker.poll.return_value = ReconstructionResult(req, *payload(req, ReconstructionConfig()), 30)
+                    worker.poll.return_value = result_for(req, 30)
                 return next(keys)
             stack.enter_context(patch.object(cv2, "waitKey", side_effect=wait))
             stack.enter_context(patch.object(cv2, "getWindowProperty", side_effect=lambda name, prop: -1 if "snapshot" in name else 1))

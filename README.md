@@ -235,9 +235,9 @@ Run a camera-free synthetic request through the real CUDA worker without saving 
 & .\.venv\Scripts\python.exe -m scripts.reconstruction --smoke
 ```
 
-The smoke command prints request/frame/generation identifiers, status, dimensions, and total/inference timing; errors return exit code 1. `--timeout` can adjust its timeout. The live worker also exposes timeout/size through `ReconstructionConfig` for code-level configuration.
+The smoke command prints request/frame/generation identifiers, status, dimensions, and total/adapter timing; errors return exit code 1. `--timeout` can adjust its timeout. The live worker also exposes timeout/size through `ReconstructionConfig` for code-level configuration.
 
-**Task 2.6 coding complete; local CUDA integration blocked, with GPU success, live validation, and human review pending.** This checkout has `torch==2.12.1+cpu` and CUDA unavailable; the real worker smoke returned `ExperimentError: CUDA is unavailable; this experiment requires cuda:0 and will not fall back to CPU`. Use the documented demo-laptop CUDA environment and verified model/source assets for the pending success check. Do not treat synthetic worker success as real LaMa inference. See [the Task 2.6 report and recovery handoff](docs/TEST_REPORT.md).
+**November 15, 2026 update:** The CUDA worker smoke and repeated synthetic requests passed on the RTX 4050. Results are restored to source size with a conservative generated-region mask; the preview remains a snapshot. Model load and one synthetic warm-up occur once per process. Total latency includes snapshot copying and parent validation; adapter time covers preprocessing through model-output conversion. See [the test report](docs/TEST_REPORT.md). Live participant quality and human review remain pending.
 
 ### LaMa checkpoint and inpainting experiment (Task 1.5)
 
