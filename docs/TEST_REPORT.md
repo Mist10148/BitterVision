@@ -457,3 +457,31 @@ Static-scene assumptions and manual camera-move reset remain necessary. Task 3.3
 | Human review and threshold calibration | COULD-NOT-RUN | No human review or measured threshold calibration was performed. Review output and test the age limit on the target hardware. |
 
 The cache assumes a mostly static scene. Processing-resolution loss can leave thin edge pixels covered and report unavailable; no inferred scene content is ground truth. Historical Task 3.2 results above remain historical.
+
+## Task 3.4 — investigation and preparation — November 15, 2026
+
+| Check | Result | Evidence or next action |
+| --- | --- | --- |
+| Deterministic regression | PASSED | `.venv\Scripts\python.exe -m unittest discover -s tests -v`: 157 tests, 36.040 seconds, OK. Existing tests cover cache growth/overlap, current masks, bystanders, reset, unsupported thin masks, and bounded scheduling. |
+| Diagnostic help | PASSED | Both script and module `pose_diagnostic --help` commands exited 0. |
+| CUDA availability | PASSED with limits | PyTorch `2.12.1+cu132` reports `torch.cuda.is_available() == True`; this is not a Task 3.4 inference or visual-quality result. |
+| Baseline, dilation and feather calibration, join and fidelity inspection | COULD-NOT-RUN | No consented participant footage or operator-led session was supplied. Capture only with explicit authorization and consent from everyone visible, and privately retain source, masks, and annotated results. No frame-level artifacts can yet be attributed. |
+| Cached versus per-frame generation | COULD-NOT-RUN | No matching consented frame/mask sequence exists. The current still-image experiment does not replay the live cache policy; a bounded replay must first be prepared against the approved sequence. Use the same source frames, masks, timestamps, context, checkpoint, precision, and 320 processing size; stop at 20 frames or 15 minutes and record request count, runtime, memory, and sampling limitations. |
+| Live diagnostic and human review | COULD-NOT-RUN | No operator or consented participants available; camera index is unverified. Run the documented `--index 0 --model lite --reconstruct` command only after confirming the index and arranging the session. |
+
+The current defaults remain **provisional**, dilation 2 and feather 2 at 640×480;
+no setting was selected from real evidence. Compare dilation 1/2/3 at feather 2,
+then feather 1/2/3 at the selected dilation; verify at 640×480 and a second
+supported resolution if available. Inspect outlines, detail, narrow gaps,
+bystander clipping, hard reconstruction-to-black-feather edges, lost thin support,
+and old/new cache joins. Separate generated flicker from boundary movement and
+real scene motion. Record timestamps, scene and hardware settings, successes,
+failures, and any private evidence location without including participant media.
+
+The direct switch remains in place; no transition was tested or claimed better.
+Only consider the approved 150 ms bounded transition experiment if the baseline
+shows a need, and reject it for leaks, ghosting, smearing, invalid support, or
+changes outside the effect. All nine Task 3.4 checkboxes remain open pending their
+full evidence, including real-scene visual review. Hidden content is synthesized,
+not recovered; the supported cache assumes a fixed camera and mostly static scene
+and needs manual reset after a material scene change.

@@ -557,6 +557,12 @@ This task exposes integration problems before Phase 3. Full cache behavior and s
 
 **Done when:** The team can show stable reuse in a supported scene and explain observed artifacts with evidence.
 
+**November 15, 2026 investigation:** All nine items remain open: synthetic tests
+support reuse, overlap preservation, and current-mask behavior, but a consented
+scene is still needed to inspect joins, calibrate edges, evaluate the direct
+switch, compare per-frame generation, and document observed fidelity. Defaults
+remain provisional. See `docs/TEST_REPORT.md` for the bounded next experiment.
+
 ### Task 3.5 — Handle reset, loss, scene changes, and inference failures
 
 - [ ] Invalidate cache/results when the camera reopens or source dimensions/coordinate conventions change.

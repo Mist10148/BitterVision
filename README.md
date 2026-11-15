@@ -302,6 +302,12 @@ If the 512-pixel run runs out of memory, preserve its log and run one smaller re
 
 ## Documentation
 
+Task 3.4 boundary calibration is pending a consented fixed-camera session. The
+current dilation and feather radii are both provisional at 2 pixels at 640×480;
+see [the test report](docs/TEST_REPORT.md) for the planned comparison and limits.
+Reconstruction synthesizes hidden content. Reset the background after moving the
+camera or materially changing the scene.
+
 - [Product requirements document](docs/PRD.md)
 - [Phase task breakdown and execution checklist](docs/PHASETASK.md)
 - [AI assistance disclosure and usage log](docs/AI_DISCLOSURE.md)

@@ -160,6 +160,13 @@ AI assisted reconstruction contract implementation, tests, CUDA verification, an
 
 AI assisted cache design, implementation, synthetic tests, and documentation. Human review, live participant evaluation, and CUDA execution for this change remain pending. No participant media was used in the synthetic verification.
 
+### Task 3.4 investigation — November 15, 2026
+
+OpenAI Codex inspected the reconstruction and cover paths, ran software checks,
+and documented the pending calibration. No algorithm or setting was changed, and
+no participant footage was captured, processed, or uploaded. Real-scene quality
+and human review remain pending; see `docs/TEST_REPORT.md`.
+
 ## Task 3.3 assistance — November 15, 2026
 
 AI assisted the approved live composition and scheduling changes, synthetic checks, real CUDA checks, and documentation. No participant media was used. Live participant evaluation, expanded freshness/status tests, calibration, and human review remain pending.

@@ -210,3 +210,20 @@ The controller retains one issued active request and at most one newest useful p
 The main status reports partial coverage for missing selected silhouettes or bystander clipping; reconstructing while fallback remains and work can progress; and unavailable when fallback cannot currently be processed. PEACE RESTORED requires a trusted confirmed/releasing interaction, nonempty target, complete selected-pair cover status, full valid replacement, and no fallback. It is removed as soon as any condition fails. The generated cache assumes a static scene; reset after camera or scene changes.
 
 The cache assumes a mostly static scene and cannot detect camera movement, lighting changes, or moving background objects. Reset manually after moving the camera or materially changing the scene. Reconstructed content is synthesized rather than recovered; live quality and edge calibration are not established.
+
+### Task 3.4 boundary investigation
+
+The current target is opaque in the cover result; its outward feather band blends
+black with the current frame. The reconstruction controller replaces only
+`current_target & validity`, so its edge meets that black-cover band directly.
+The worker's nearest-neighbor mask downsampling and restoration can lose thin
+support; those target pixels remain opaque fallback, not valid generated content.
+Accepted cache pixels win overlaps when new generated regions are admitted. No
+temporal transition or mask averaging is implemented. The visual severity of the
+outer boundary and cache joins has not been assessed on a consented scene.
+
+The 640×480 dilation/feather defaults of 2/2 are provisional. Both radii scale
+by the smaller source-dimension ratio, rounded and clamped to one pixel; inference
+uses a 320-pixel long-side cap with right/bottom padding to multiples of eight.
+The diagnostic calls `apply_cover` with these defaults. Change them only after
+the private calibration described in the test report.
