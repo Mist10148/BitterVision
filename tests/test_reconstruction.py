@@ -15,6 +15,7 @@ import torch
 
 from scripts.inpaint_experiment import LoadedModel, ExperimentError, run_request
 from scripts.interaction import InteractionState
+from scripts.cover import apply_cover
 from scripts.operator_ui import OperatorControls, OperatorTiming, render_operator
 from scripts.perception import FrameMetadata
 from scripts.reconstruction import (LamaEngine, ReconstructionConfig, ReconstructionController,
@@ -24,6 +25,7 @@ from scripts.pose_diagnostic import main, run_diagnostic
 from tests.test_operator_ui import scene
 from tests.test_interaction import synthetic_pose_result
 from tests.test_cover import rectangle
+from tests.test_hug_evidence import observation
 
 
 def request(identity=1, generation=1):
@@ -368,6 +370,105 @@ class ControllerTest(unittest.TestCase):
         req = self.worker.submit.call_args.args[0]
         return result_for(req, 15, error)
 
+    def test_cache_movement_growth_ownership_and_reset(self):
+        self.update()
+        first = self.completion()
+        area = first.generated_mask.copy()
+        ys, xs = np.where(area)
+        split = (xs.min() + xs.max()) // 2
+        area[:, split:] = False
+        pixels = np.full_like(first.prediction, 211)
+        first = replace(first, prediction=pixels, generated_mask=area)
+        self.worker.poll.return_value = first
+        self.update()
+        np.testing.assert_array_equal(self.controller.valid, area)
+        pixels[:] = 19
+        self.assertTrue(np.all(self.controller.pixels[area] == 211))
+
+        target = np.zeros_like(area)
+        target[ys.min():ys.max() + 1, split - 2:xs.max() + 6] = True
+        current = np.full_like(self.frame, 37)
+        covered_frame = current.copy()
+        covered_frame[target] = 0
+        moved = replace(self.cover, frame=covered_frame, target_mask=target, alpha=target.astype(np.float32))
+        self.frame = current
+        self.worker.poll.return_value = None
+        self.update(cover=moved)
+        np.testing.assert_array_equal(self.controller.replacement, target & area)
+        np.testing.assert_array_equal(self.controller.fallback, target & ~area)
+        output = self.controller.covered.frame
+        self.assertTrue(np.all(output[target & area] == 211))
+        self.assertTrue(np.all(output[target & ~area] == 0))
+        np.testing.assert_array_equal(output[~target], current[~target])
+
+        interaction = replace(self.interaction, interaction_generation=self.interaction.interaction_generation + 1)
+        moved = replace(moved, interaction_generation=interaction.interaction_generation)
+        self.update(interaction=interaction, cover=moved)
+        second = self.completion()
+        region = second.generated_mask.copy()
+        second = replace(second, prediction=np.full_like(current, 99), generated_mask=region)
+        self.worker.poll.return_value = second
+        self.update(interaction=interaction, cover=moved)
+        np.testing.assert_array_equal(self.controller.valid, area | region)
+        self.assertTrue(np.all(self.controller.pixels[area] == 211))
+        self.assertTrue(np.all(self.controller.pixels[region & ~area] == 99))
+        self.update(interaction=interaction, cover=moved)
+        self.assertTrue(np.all(self.controller.pixels[area] == 211))
+        self.controller.reset()
+        self.update(interaction=interaction, cover=moved)
+        self.assertFalse(self.controller.valid.any())
+        self.assertFalse(self.controller.replacement.any())
+
+    def test_cache_rejects_invalid_and_suppresses_unsafe_targets(self):
+        self.update()
+        good = self.completion()
+        self.worker.poll.return_value = good
+        self.update()
+        before_pixels, before_valid = self.controller.pixels.copy(), self.controller.valid.copy()
+        for bad in (replace(good, prediction=good.prediction.astype(np.float32)),
+                    replace(good, generated_mask=good.generated_mask.astype(np.uint8)),
+                    replace(good, generated_mask=good.generated_mask[:-1]),
+                    replace(good, width=1)):
+            self.worker.poll.return_value = bad
+            self.update()
+            self.assertEqual(self.controller.status.state, "unavailable")
+            np.testing.assert_array_equal(self.controller.pixels, before_pixels)
+            np.testing.assert_array_equal(self.controller.valid, before_valid)
+        self.worker.poll.return_value = replace(good, error="synthetic failure")
+        self.update()
+        np.testing.assert_array_equal(self.controller.valid, before_valid)
+        with self.assertRaises(ValueError):
+            self.controller._admit(replace(good, request=replace(good.request,
+                metadata=replace(good.request.metadata, scene_generation=2))))
+        np.testing.assert_array_equal(self.controller.valid, before_valid)
+        self.worker.poll.return_value = None
+        self.update(interaction=replace(self.interaction, identity_trusted=False))
+        self.assertFalse(self.controller.replacement.any())
+        self.assertFalse(self.controller.fallback.any())
+        np.testing.assert_array_equal(self.controller.covered.frame, self.frame)
+        empty = replace(self.cover, target_mask=np.zeros_like(self.cover.target_mask), status="unavailable")
+        self.update(cover=empty)
+        self.assertFalse(self.controller.replacement.any())
+        self.assertFalse(self.controller.fallback.any())
+        metadata = replace(self.tracking.metadata, scene_generation=1)
+        self.update(replace(self.tracking, metadata=metadata), replace(self.interaction, metadata=metadata),
+                    replace(self.cover, metadata=metadata))
+        self.assertFalse(self.controller.valid.any())
+
+    def test_cached_pixels_do_not_replace_protected_bystander(self):
+        self.update()
+        self.worker.poll.return_value = self.completion()
+        self.update()
+        bystander = replace(observation(3), mask=rectangle())
+        tracking = replace(self.tracking, observations=(*self.tracking.observations, bystander))
+        cover = apply_cover(self.frame, tracking.metadata, tracking, self.interaction)
+        self.worker.poll.return_value = None
+        self.update(tracking=tracking, cover=cover)
+        protected = bystander.mask.astype(bool)
+        self.assertTrue(np.any(protected & self.controller.valid))
+        self.assertFalse(np.any(protected & self.controller.replacement))
+        np.testing.assert_array_equal(self.controller.covered.frame[protected], self.frame[protected])
+
     def test_deferred_partial_one_request_and_result_acceptance(self):
         empty = replace(self.cover, target_mask=np.zeros_like(self.cover.target_mask), status="unavailable")
         self.update(cover=empty)
@@ -408,7 +509,7 @@ class ControllerTest(unittest.TestCase):
                     tracking, interaction, cover = replace(tracking, metadata=metadata), replace(interaction, metadata=metadata), replace(cover, metadata=metadata)
                     if change == "dimensions":
                         self.frame = self.frame[:, :320].copy()
-                        cover = replace(cover, frame=self.frame.copy(), target_mask=cover.target_mask[:, :320])
+                        cover = replace(cover, frame=self.frame.copy(), target_mask=cover.target_mask[:, :320], alpha=cover.alpha[:, :320])
                 self.worker.poll.return_value = completion
                 self.assertIsNone(self.update(tracking, interaction, cover), change)
                 self.assertNotEqual(self.controller.status.state, "snapshot-ready", change)
@@ -428,7 +529,8 @@ class ControllerTest(unittest.TestCase):
         self.worker.submit.assert_called_once()
         self.controller.reset()
         self.worker.poll.return_value = None
-        self.update(interaction=replace(self.interaction, interaction_generation=4))
+        self.update(interaction=replace(self.interaction, interaction_generation=4),
+                    cover=replace(self.cover, interaction_generation=4))
         self.assertEqual(self.worker.submit.call_count, 2)
         with self.assertRaises(ValueError):
             self.update(interaction=replace(self.interaction, metadata=replace(self.tracking.metadata, frame_id=2)))
@@ -462,6 +564,7 @@ class DiagnosticTest(unittest.TestCase):
             windows = stack.enter_context(patch.object(cv2, "namedWindow"))
             stack.enter_context(patch.object(cv2, "destroyWindow"))
             shown = stack.enter_context(patch.object(cv2, "imshow"))
+            rendered = stack.enter_context(patch("scripts.pose_diagnostic.render_operator", wraps=render_operator))
             stack.enter_context(patch.object(cv2, "createTrackbar"))
             stack.enter_context(patch.object(cv2, "setTrackbarPos"))
             stack.enter_context(patch("sys.stdout", new_callable=io.StringIO))
@@ -484,6 +587,8 @@ class DiagnosticTest(unittest.TestCase):
             self.assertEqual(worker.submit.call_count, 1)
             self.assertEqual(sum("snapshot" in call.args[0] for call in windows.call_args_list), 1)
             self.assertEqual(sum("operator" in call.args[0] for call in shown.call_args_list), 27)
+            self.assertTrue(any(np.any(call.args[3].frame == 70) for call in rendered.call_args_list))
+            self.assertFalse(controller.valid.any())
             worker.reset.assert_called_once()
             worker.close.assert_called_once()
             capture.release.assert_called_once()

@@ -163,12 +163,15 @@ def render_operator(frame, tracking, interaction, covered, controls, timing, rec
 
     preset = controls.preset
     text(f"BITTERVISION | Single Defense Mode: {'OFF' if interaction.state == InteractionState.DISABLED else 'ON'}", 26, scale=0.65)
-    text(operator_status(interaction, covered, tracking), 53, scale=0.56, color=(90, 220, 255))
+    status = operator_status(interaction, covered, tracking)
+    if reconstruction is not None:
+        status = status.replace("| COVERING", "| EFFECT ACTIVE")
+    text(status, 53, scale=0.56, color=(90, 220, 255))
     text(f"Sensitivity: {preset.name} | torso <= {preset.proximity:.2f} / arm <= {preset.arm_distance:.2f} mean torso lengths", 79)
     if reconstruction is None:
         text("Presets provisional / uncalibrated | Reconstruction not connected", 103)
     else:
-        text(f"Presets uncalibrated | Reconstruction: {reconstruction.state.upper()} (snapshot only)", 103)
+        text(f"Presets uncalibrated | Reconstruction: {reconstruction.state.upper()} (cached where valid)", 103)
     text(f"Frame {tracking.metadata.frame_id} | Pair {interaction.active_pair} | Debug {'ON' if controls.debug else 'OFF'}", 127)
     text("ORIGINAL", 153, image_x + 8)
     text("FILTERED", 153, image_x + panel_size[0] + 8)

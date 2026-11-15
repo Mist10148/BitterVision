@@ -512,17 +512,19 @@ This task exposes integration problems before Phase 3. Full cache behavior and s
 
 ### Task 3.2 — Implement the background cache and validity mask
 
-- [ ] Store reconstructed pixels separately from the live camera frame.
-- [ ] Store a validity mask identifying exactly where those cached pixels are usable for the current scene generation.
-- [ ] Initialize validity only for accepted generated regions; do not mark an entire old source frame as clean background.
-- [ ] Keep the current target mask independent of the cache's historical valid region.
-- [ ] Compute the current valid-replacement region as current targets intersecting valid background.
-- [ ] Compute the fallback region as current target pixels without valid reconstruction.
-- [ ] Use original current-frame pixels everywhere outside the current effect; ensure previous target positions become live again.
-- [ ] Add a deterministic check in which a target moves beyond the initial mask and invalid old foreground pixels are never pasted back.
-- [ ] Add a deterministic check that scene reset clears validity and prevents old background reuse.
+- [x] Store reconstructed pixels separately from the live camera frame.
+- [x] Store a validity mask identifying exactly where those cached pixels are usable for the current scene generation.
+- [x] Initialize validity only for accepted generated regions; do not mark an entire old source frame as clean background.
+- [x] Keep the current target mask independent of the cache's historical valid region.
+- [x] Compute the current valid-replacement region as current targets intersecting valid background.
+- [x] Compute the fallback region as current target pixels without valid reconstruction.
+- [x] Use original current-frame pixels everywhere outside the current effect; ensure previous target positions become live again.
+- [x] Add a deterministic check in which a target moves beyond the initial mask and invalid old foreground pixels are never pasted back.
+- [x] Add a deterministic check that scene reset clears validity and prevents old background reuse.
 
 **Done when:** The cache can be reused without treating old people-containing source pixels as valid background.
+
+**November 15 evidence:** Nine items have deterministic synthetic coverage; see `docs/TEST_REPORT.md`. Live participant quality, current-change CUDA execution, and human review remain pending. Expanded scheduling and status transitions remain Task 3.3; blending and calibration remain Task 3.4.
 
 ### Task 3.3 — Composite reconstruction, cover, and live content
 

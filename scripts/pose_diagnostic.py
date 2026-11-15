@@ -541,7 +541,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                                   f"scene={snapshot.request.metadata.scene_generation} interaction={snapshot.request.interaction_generation} "
                                   f"total_ms={snapshot.elapsed_ms:.1f} adapter_ms={snapshot.adapter_ms:.1f}")
                         cv2.imshow(snapshot_window, render_snapshot(snapshot))
-                    dashboard = render_operator(frame, tracked, interaction_result, covered, controls, timing,
+                    dashboard = render_operator(frame, tracked, interaction_result, reconstructor.covered, controls, timing,
                                                 reconstruction=reconstructor.status)
                 else:
                     dashboard = render_operator(frame, tracked, interaction_result, covered, controls, timing)

@@ -427,3 +427,19 @@ typing_extensions==4.16.0
 tzdata==2026.6
 yarl==1.25.1
 ```
+
+## Task 3.2 — generated cache verification — November 15, 2026
+
+The controller stores accepted generated pixels and a separate validity mask, retains old valid pixels on overlap, and applies them only under the current safe target. Synthetic movement checks verify fallback for newly uncovered target regions, live current-frame pixels at vacated positions, exact pixels outside the effect, and owned storage. Controller and mocked diagnostic checks exercise admission, rendering, and reset; worker tests verify that an active result is rejected after reset even if its key is reused. Malformed updates, failed results, scene/dimension changes, suppressed identity, and protected bystanders are covered without participant media.
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Deterministic cache correctness and existing suite | PASSED | `python -m unittest discover -s tests -v`: 151 tests passed, including movement, reset, overlap, ownership, suppression, and mocked operator integration. |
+| Diagnostic help, script and module entry points | PASSED | Both requested `pose_diagnostic.py --help` and `-m scripts.pose_diagnostic --help` commands exited successfully. |
+| Operator/controller checks after label adjustment | PASSED | 25 focused tests passed. |
+| Git diff and working tree | PASSED | `git diff --check` returned zero; `git status --short --branch` showed the nine intended modified files on main. Git reported line-ending normalization warnings for two documentation files. |
+| Current-change real CUDA execution | COULD-NOT-RUN | Not attempted: this cache change does not alter the inference adapter or worker contract, and historical Task 3.1 CUDA results do not verify it. |
+| Live participant quality | COULD-NOT-RUN | No consented participant session was performed; schedule a static-scene live evaluation. |
+| Human review | COULD-NOT-RUN | No human review was recorded; request review of the code and live output. |
+
+Static-scene assumptions and manual camera-move reset remain necessary. Task 3.3 scheduling/status work and Task 3.4 blending/calibration remain open. The cache is synthetic output, not recovery of hidden scene content.

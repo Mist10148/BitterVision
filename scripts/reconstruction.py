@@ -1,9 +1,9 @@
-"""Bounded asynchronous snapshot inference, never a live background cache."""
+"""Bounded asynchronous inference and scene-scoped generated background cache."""
 
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 import multiprocessing as mp
 from pathlib import Path
@@ -344,18 +344,49 @@ class ReconstructionController:
         self.attempted_key = None
         self.next_id = 1
         self.status = ReconstructionStatus("idle", "Waiting for confirmed interaction")
+        self.scene = self.pixels = self.valid = None
+        self.covered = self.replacement = self.fallback = None
 
     def reset(self):
         self.worker.reset()
         self.key = self.attempted = self.result = None
         self.attempted_key = None
+        self.scene = self.pixels = self.valid = None
+        self.covered = self.replacement = self.fallback = None
+
+    def _admit(self, result):
+        shape = (result.request.metadata.height, result.request.metadata.width)
+        mask, pixels = result.generated_mask, result.prediction
+        if (result.error or (result.request.metadata.scene_generation, shape[1], shape[0], result.request.metadata.transform) != self.scene
+                or (result.width, result.height) != (shape[1], shape[0])
+                or not isinstance(pixels, np.ndarray) or pixels.dtype != np.uint8 or pixels.shape != (*shape, 3)
+                or not isinstance(mask, np.ndarray) or mask.dtype != np.bool_ or mask.shape != shape
+                or not mask.any() or np.any(mask & ~result.request.mask.astype(bool))):
+            raise ValueError("Invalid reconstruction cache update")
+        new = mask & ~self.valid
+        self.pixels[new] = pixels[new]
+        self.valid[new] = True
 
     def update(self, frame, tracking, interaction, covered):
         if tracking.metadata != interaction.metadata or tracking.metadata != covered.metadata:
             raise ValueError("Reconstruction inputs must share frame metadata")
         m = tracking.metadata
+        shape = (m.height, m.width)
+        if (type(m.scene_generation) is not int or m.scene_generation < 0
+                or type(m.width) is not int or type(m.height) is not int
+                or not isinstance(frame, np.ndarray) or frame.dtype != np.uint8 or frame.shape != (*shape, 3)
+                or not isinstance(covered.frame, np.ndarray) or covered.frame.dtype != np.uint8 or covered.frame.shape != frame.shape
+                or not isinstance(covered.target_mask, np.ndarray) or covered.target_mask.dtype != np.bool_ or covered.target_mask.shape != shape
+                or not isinstance(covered.alpha, np.ndarray) or covered.alpha.shape != shape):
+            raise ValueError("Reconstruction inputs must be source-sized and aligned")
+        scene = (m.scene_generation, m.width, m.height, m.transform)
+        if scene != self.scene:
+            self.scene = scene
+            self.pixels = np.zeros((*shape, 3), dtype=np.uint8)
+            self.valid = np.zeros(shape, dtype=bool)
         eligible = (interaction.state in (InteractionState.CONFIRMED, InteractionState.RELEASING)
-                    and interaction.identity_trusted)
+                    and interaction.identity_trusted and covered.interaction_generation == interaction.interaction_generation
+                    and covered.active_pair == interaction.active_pair)
         key = (m.scene_generation, m.width, m.height, m.transform,
                interaction.interaction_generation, interaction.active_pair) if eligible else None
         if key != self.key:
@@ -366,6 +397,11 @@ class ReconstructionController:
         completion = self.worker.poll()
         if completion is not None and completion.request.key == key and completion.request.request_id == self.attempted:
             self.result = completion
+            if not completion.error:
+                try:
+                    self._admit(completion)
+                except ValueError as exc:
+                    self.result = replace(completion, error=str(exc))
         if self.result is not None:
             if self.result.error:
                 self.status = ReconstructionStatus("unavailable", self.result.error)
@@ -388,6 +424,12 @@ class ReconstructionController:
             self.status = self.worker.status
             if self.status.state == "idle":
                 self.status = ReconstructionStatus("unavailable", "Snapshot invalidated or discarded; press r for a fresh interaction")
+        target = covered.target_mask if eligible and covered.status in ("covering", "partial") else np.zeros(shape, dtype=bool)
+        self.replacement = target & self.valid
+        self.fallback = target & ~self.valid
+        assembled = covered.frame.copy() if eligible else frame.copy()
+        assembled[self.replacement] = self.pixels[self.replacement]
+        self.covered = replace(covered, frame=assembled)
         return self.result
 
 

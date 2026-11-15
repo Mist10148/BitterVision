@@ -155,3 +155,7 @@ This document is based on the observed planning and documentation work, not a co
 ## Task 3.1 assistance — November 15, 2026
 
 AI assisted reconstruction contract implementation, tests, CUDA verification, and documentation. Human review, live participant evaluation, and checkpoint terms review remain pending. No participant media was used in the synthetic verification.
+
+## Task 3.2 assistance — November 15, 2026
+
+AI assisted cache design, implementation, synthetic tests, and documentation. Human review, live participant evaluation, and CUDA execution for this change remain pending. No participant media was used in the synthetic verification.
