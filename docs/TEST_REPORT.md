@@ -443,3 +443,17 @@ The controller stores accepted generated pixels and a separate validity mask, re
 | Human review | COULD-NOT-RUN | No human review was recorded; request review of the code and live output. |
 
 Static-scene assumptions and manual camera-move reset remain necessary. Task 3.3 scheduling/status work and Task 3.4 blending/calibration remain open. The cache is synthetic output, not recovery of hidden scene content.
+
+## Task 3.3 — November 15, 2026
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Full regression suite | PASSED | `python -m unittest discover -s tests -v`: 157 tests passed in 46.517 seconds. |
+| Composition, movement, bystander protection, request identity and reset | PASSED | Deterministic controller and existing regression tests exercise current pixels, cached overlap, protected bystanders, stale successes/errors, newest pending work, active admission, unsupported thin masks and reset. |
+| Current-frame age guard | PASSED with limits | A mocked late detector result was discarded before tracking and displayed a neutral screen. The 1,000 ms application-read limit is provisional; broader delayed/out-of-order diagnostic scenarios and calibration remain open. |
+| Script/module help and CUDA smoke | PASSED | Both requested help entry points exited 0. The synthetic real CUDA smoke request completed in 19,438 ms total, 37.1 ms adapter time. |
+| Resident CUDA scheduling | PASSED | A real worker accepted active request 1 while moved-target request 2 was pending, then accepted request 2; valid cache increased from 8,248 to 16,496 pixels. Remaining unsupported edge pixels stayed covered with unavailable status; worker cleanup returned no warning. A separate three-request resident worker check completed in 8,781, 47 and 31 ms, with clean shutdown. |
+| Live movement and bystander trial | COULD-NOT-RUN | No operator and consenting participants were available. Verify the camera index, run `python scripts/pose_diagnostic.py --index 0 --model lite --reconstruct`, and observe slight movement, overlap, separation, another interaction, bystanders, statuses and responsiveness; record frame/time notes. Do not record participant media without explicit consent. |
+| Human review and threshold calibration | COULD-NOT-RUN | No human review or measured threshold calibration was performed. Review output and test the age limit on the target hardware. |
+
+The cache assumes a mostly static scene. Processing-resolution loss can leave thin edge pixels covered and report unavailable; no inferred scene content is ground truth. Historical Task 3.2 results above remain historical.

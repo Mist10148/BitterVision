@@ -120,7 +120,7 @@ class OperatorTiming:
         return f"Operator timing (last <=120 samples): app read-to-submit {stats(self.ages_ms)}; confirmation-to-cover {stats(self.cover_delays_ms)}"
 
 
-def operator_status(interaction, covered, tracking):
+def operator_status(interaction, covered, tracking, reconstruction=None):
     state = interaction.state
     if state == InteractionState.DISABLED:
         return "DISABLED - Single Defense Mode off"
@@ -128,6 +128,8 @@ def operator_status(interaction, covered, tracking):
         prefix = "RELEASING | " if state == InteractionState.RELEASING else ""
         if not interaction.identity_trusted:
             detail = "TRACKING UNCERTAIN - cover suppressed"
+        elif reconstruction is not None and reconstruction.display:
+            detail = reconstruction.display
         else:
             detail = {"covering": "COVERING", "partial": "PARTIAL COVERAGE",
                       "unavailable": "COVER UNAVAILABLE"}.get(covered.status, covered.status.upper())
@@ -163,9 +165,7 @@ def render_operator(frame, tracking, interaction, covered, controls, timing, rec
 
     preset = controls.preset
     text(f"BITTERVISION | Single Defense Mode: {'OFF' if interaction.state == InteractionState.DISABLED else 'ON'}", 26, scale=0.65)
-    status = operator_status(interaction, covered, tracking)
-    if reconstruction is not None:
-        status = status.replace("| COVERING", "| EFFECT ACTIVE")
+    status = operator_status(interaction, covered, tracking, reconstruction)
     text(status, 53, scale=0.56, color=(90, 220, 255))
     text(f"Sensitivity: {preset.name} | torso <= {preset.proximity:.2f} / arm <= {preset.arm_distance:.2f} mean torso lengths", 79)
     if reconstruction is None:

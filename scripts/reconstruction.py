@@ -94,6 +94,7 @@ class ReconstructionResult:
 class ReconstructionStatus:
     state: str
     detail: str
+    display: str = ""
 
 
 class LamaEngine:
@@ -200,7 +201,7 @@ class ReconstructionWorker:
         self._pending = self._active = self._completion = None
         self._key = None
         self._epoch = 0
-        self._failed = set()
+        self._failed = None
         self._process = None
         self._thread = threading.Thread(target=self._bridge, name="reconstruction-ipc", daemon=True)
         self._thread.start()
@@ -214,13 +215,13 @@ class ReconstructionWorker:
     def reset(self):
         with self._condition:
             self._epoch += 1
-            self._failed.clear()
+            self._failed = None
             self._key = None
             self._pending = self._completion = None
 
     def submit(self, request):
         with self._condition:
-            if self._stop.is_set() or request.key != self._key or request.key in self._failed:
+            if self._stop.is_set() or request.key != self._key or request.key == self._failed:
                 return False
             self._pending = request
             self._condition.notify()
@@ -234,7 +235,7 @@ class ReconstructionWorker:
     @property
     def status(self):
         with self._condition:
-            if self._key in self._failed:
+            if self._key is not None and self._key == self._failed:
                 return ReconstructionStatus("unavailable", "Reconstruction unavailable; fix setup and press r to retry")
             if self._pending and self._pending.key == self._key:
                 return ReconstructionStatus("queued", "Newest snapshot queued")
@@ -252,7 +253,7 @@ class ReconstructionWorker:
                     if self._stop.is_set():
                         break
                     request, self._pending = self._pending, None
-                    if request.key != self._key or request.key in self._failed:
+                    if request.key != self._key or request.key == self._failed:
                         continue
                     self._active = request
                     epoch = self._epoch
@@ -304,7 +305,7 @@ class ReconstructionWorker:
                     if request.key == self._key and epoch == self._epoch:
                         self._completion = result
                         if error:
-                            self._failed.add(request.key)
+                            self._failed = request.key
                             self._pending = None
         finally:
             if process is not None:
@@ -336,12 +337,13 @@ class ReconstructionWorker:
 
 
 class ReconstructionController:
-    """One attempt per interaction; generation checks precede any UI acceptance."""
+    """Bounded current-need scheduling and scene-scoped cache composition."""
 
     def __init__(self, worker=None):
         self.worker = worker or ReconstructionWorker()
-        self.key = self.attempted = self.result = None
-        self.attempted_key = None
+        self.key = self.active = self.pending = self.result = None
+        self.blocked = None
+        self.failure = None
         self.next_id = 1
         self.status = ReconstructionStatus("idle", "Waiting for confirmed interaction")
         self.scene = self.pixels = self.valid = None
@@ -349,8 +351,8 @@ class ReconstructionController:
 
     def reset(self):
         self.worker.reset()
-        self.key = self.attempted = self.result = None
-        self.attempted_key = None
+        self.key = self.active = self.pending = self.result = None
+        self.blocked = self.failure = None
         self.scene = self.pixels = self.valid = None
         self.covered = self.replacement = self.fallback = None
 
@@ -392,41 +394,71 @@ class ReconstructionController:
         if key != self.key:
             self.worker.invalidate(key)
             self.key, self.result = key, None
-            if key is not None and key != self.attempted_key:
-                self.attempted = None
+            self.active = self.pending = self.failure = None
+            self.blocked = np.zeros(shape, dtype=bool)
         completion = self.worker.poll()
-        if completion is not None and completion.request.key == key and completion.request.request_id == self.attempted:
+        if (completion is not None and self.active is not None and key is not None
+                and completion.request.key == key
+                and completion.request.request_id == self.active.request_id
+                and completion.request.metadata == self.active.metadata
+                and completion.request.submitted == self.active.submitted
+                and np.array_equal(completion.request.mask, self.active.mask)
+                and np.array_equal(completion.request.frame, self.active.frame)):
+            issued = self.active
+            self.active = None
             self.result = completion
             if not completion.error:
                 try:
                     self._admit(completion)
+                    self.blocked |= issued.mask.astype(bool) & ~self.valid
                 except ValueError as exc:
                     self.result = replace(completion, error=str(exc))
-        if self.result is not None:
             if self.result.error:
-                self.status = ReconstructionStatus("unavailable", self.result.error)
-            else:
-                self.status = ReconstructionStatus("snapshot-ready", f"Snapshot ready: total {self.result.elapsed_ms:.1f}ms / adapter {self.result.adapter_ms:.1f}ms")
-        elif key is None:
-            self.status = ReconstructionStatus("idle", "Waiting for confirmed, trusted interaction")
-        elif self.attempted is None:
-            if covered.status in ("covering", "partial") and covered.target_mask.any():
-                request = ReconstructionRequest(self.next_id, m, interaction.interaction_generation,
-                    interaction.active_pair, covered.status, frame, covered.target_mask, time.monotonic())
-                if self.worker.submit(request):
-                    self.attempted = self.next_id
-                    self.attempted_key = key
-                    self.next_id += 1
-                self.status = self.worker.status
-            else:
-                self.status = ReconstructionStatus("waiting-for-mask", "Waiting for usable current target mask")
-        else:
-            self.status = self.worker.status
-            if self.status.state == "idle":
-                self.status = ReconstructionStatus("unavailable", "Snapshot invalidated or discarded; press r for a fresh interaction")
+                self.failure = self.result.error
+                self.pending = None
         target = covered.target_mask if eligible and covered.status in ("covering", "partial") else np.zeros(shape, dtype=bool)
         self.replacement = target & self.valid
         self.fallback = target & ~self.valid
+        if key is not None and self.failure is None:
+            need = self.fallback & ~self.blocked
+            if self.active is not None:
+                need &= ~self.active.mask.astype(bool)
+            config = getattr(self.worker, 'config', None)
+            long_side = config.long_side if isinstance(config, ReconstructionConfig) else 320
+            scale = min(1.0, long_side / max(m.width, m.height))
+            size = (max(1, round(m.width * scale)), max(1, round(m.height * scale)))
+            supported = cv2.resize(cv2.resize(target.astype(np.uint8), size, interpolation=cv2.INTER_NEAREST),
+                                   (m.width, m.height), interpolation=cv2.INTER_NEAREST).astype(bool) & need
+            if supported.any():
+                if self.pending is None or not np.array_equal(self.pending.mask, target):
+                    self.pending = ReconstructionRequest(self.next_id, m, interaction.interaction_generation,
+                        interaction.active_pair, covered.status, frame, target, time.monotonic())
+                    self.next_id += 1
+            else:
+                self.blocked |= need
+                self.pending = None
+            if self.active is None and self.pending is not None:
+                if self.worker.submit(self.pending):
+                    self.active, self.pending = self.pending, None
+                else:
+                    self.failure = "Reconstruction unavailable; press r to retry"
+                    self.pending = None
+        partial = covered.status == "partial"
+        if key is None:
+            self.status = ReconstructionStatus("idle", "Waiting for confirmed, trusted interaction")
+        elif not target.any():
+            self.status = ReconstructionStatus("waiting-for-mask", "Waiting for usable current target mask", "COVER UNAVAILABLE")
+        elif self.fallback.any():
+            unavailable = self.failure or (np.any(self.fallback & self.blocked) and not (self.active or self.pending))
+            display = "RECONSTRUCTION UNAVAILABLE" if unavailable else "RECONSTRUCTING"
+            if partial:
+                display = "PARTIAL COVERAGE | " + display
+            detail = self.failure or ("Some target pixels cannot be reconstructed at processing resolution" if unavailable else "Current uncovered target remains covered")
+            self.status = ReconstructionStatus("unavailable" if unavailable else "running", detail, display)
+        elif partial:
+            self.status = ReconstructionStatus("partial", "Selected-pair coverage is incomplete", "PARTIAL COVERAGE")
+        else:
+            self.status = ReconstructionStatus("ready", "Current target fully reconstructed", "PEACE RESTORED")
         assembled = covered.frame.copy() if eligible else frame.copy()
         assembled[self.replacement] = self.pixels[self.replacement]
         self.covered = replace(covered, frame=assembled)

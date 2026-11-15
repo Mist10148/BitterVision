@@ -528,18 +528,20 @@ This task exposes integration problems before Phase 3. Full cache behavior and s
 
 ### Task 3.3 — Composite reconstruction, cover, and live content
 
-- [ ] Composite available cached background only inside the current valid-replacement region.
-- [ ] Keep opaque visual cover in the current fallback region while inference is unavailable or pending.
-- [ ] Preserve live pixels and visible non-target people outside the selected effect.
+- [x] Composite available cached background only inside the current valid-replacement region.
+- [x] Keep opaque visual cover in the current fallback region while inference is unavailable or pending.
+- [x] Preserve live pixels and visible non-target people outside the selected effect.
 - [ ] Keep the original and filtered preview aligned to the same source frame while perception is asynchronous.
-- [ ] Reject perception results too stale to use safely; prefer the aligned baseline over painting arbitrary old masks onto newer frames.
-- [ ] When new target areas need reconstruction, retain only the newest useful pending request and avoid duplicate queued work.
-- [ ] Accept a result only if its scene/interaction still matches the current state; otherwise discard it.
-- [ ] Show partial/reconstructing status until the intended current effect region is covered by valid reconstruction.
-- [ ] Show **PEACE RESTORED** only when the displayed state justifies it, never for a solid-cover-only frame.
+- [x] Reject perception results too stale to use safely; prefer the aligned baseline over painting arbitrary old masks onto newer frames.
+- [x] When new target areas need reconstruction, retain only the newest useful pending request and avoid duplicate queued work.
+- [x] Accept a result only if its scene/interaction still matches the current state; otherwise discard it.
+- [x] Show partial/reconstructing status until the intended current effect region is covered by valid reconstruction.
+- [x] Show **PEACE RESTORED** only when the displayed state justifies it, never for a solid-cover-only frame.
 - [ ] Test walking slightly during the hug, overlapping reconstructed and unreconstructed areas, separation, and a new interaction in another location.
 
 **Done when:** The output transitions from cover to valid generated content without freezing unrelated scene regions or accepting obsolete results.
+
+**November 15 Task 3.3 update:** Eight items have software and synthetic/CUDA evidence. Asynchronous-perception alignment remains open because the supported path is synchronous. The movement trial remains open until an operator and consenting participants run the README diagnostic and record the requested observations; recording stays off without consent. The age limit is provisional and human review remains outstanding. See `docs/TEST_REPORT.md`.
 
 ### Task 3.4 — Reduce flicker and refine boundaries
 

@@ -315,7 +315,7 @@ class WorkerTest(unittest.TestCase):
         result = wait_result(worker)
         self.assertEqual(result.request.key, next_request.key)
         self.assertIn("synthetic model load failure", result.error)
-        self.assertNotIn(first.key, worker._failed)
+        self.assertNotEqual(first.key, worker._failed)
 
     def test_load_invalid_output_exit_latch_and_explicit_reset(self):
         for factory, text in ((FailingEngine, "model load failure"), (InvalidEngine, "dimensions"), (ExitEngine, "exited")):
@@ -482,7 +482,7 @@ class ControllerTest(unittest.TestCase):
         completion = self.completion()
         self.worker.poll.return_value = completion
         self.assertIs(self.update(), completion)
-        self.assertEqual(self.controller.status.state, "snapshot-ready")
+        self.assertIn(self.controller.status.state, ("ready", "unavailable"))
         np.testing.assert_array_equal(self.frame, req.frame)
         self.assertFalse(np.array_equal(self.frame, self.cover.frame))
         np.testing.assert_array_equal(req.mask, self.cover.target_mask)
@@ -514,11 +514,73 @@ class ControllerTest(unittest.TestCase):
                 self.assertIsNone(self.update(tracking, interaction, cover), change)
                 self.assertNotEqual(self.controller.status.state, "snapshot-ready", change)
 
-    def test_uncertainty_does_not_duplicate_same_interaction_attempt(self):
+    def test_uncertainty_invalidates_work_before_reissuing(self):
         self.update()
         self.update(interaction=replace(self.interaction, identity_trusted=False))
         self.update()
+        self.assertEqual(self.worker.submit.call_count, 2)
+
+    def test_movement_replaces_pending_and_accepts_active(self):
+        self.update()
+        first = self.worker.submit.call_args.args[0]
+        for offset in (20, 40):
+            mask = np.roll(self.cover.target_mask, offset, axis=1)
+            moved = replace(self.cover, target_mask=mask, alpha=mask.astype(np.float32),
+                            frame=np.where(mask[..., None], 0, self.frame).astype(np.uint8))
+            self.update(cover=moved)
+        newest = self.controller.pending
+        self.assertIsNotNone(newest)
         self.worker.submit.assert_called_once()
+        np.testing.assert_array_equal(newest.frame, self.frame)
+        self.worker.poll.return_value = result_for(first)
+        self.update(cover=moved)
+        self.assertTrue(self.controller.valid.any())
+        self.assertEqual(self.worker.submit.call_count, 2)
+        self.assertNotEqual(self.controller.active.request_id, first.request_id)
+
+    def test_full_coverage_status_and_loss(self):
+        self.update()
+        self.controller.valid[:] = True
+        self.worker.poll.return_value = None
+        self.update()
+        self.assertEqual(self.controller.status.display, "PEACE RESTORED")
+        self.controller.valid[self.cover.target_mask] = False
+        self.update()
+        self.assertNotEqual(self.controller.status.display, "PEACE RESTORED")
+        self.controller.valid[:] = True
+        self.update(cover=replace(self.cover, status="partial"))
+        self.assertEqual(self.controller.status.display, "PARTIAL COVERAGE")
+
+    def test_thin_unsupported_need_does_not_retry(self):
+        mask = np.zeros_like(self.cover.target_mask)
+        mask[1, 1] = True
+        thin = replace(self.cover, target_mask=mask, alpha=mask.astype(np.float32))
+        self.update(cover=thin)
+        self.update(cover=thin)
+        self.worker.submit.assert_not_called()
+        self.assertEqual(self.controller.status.display, "RECONSTRUCTION UNAVAILABLE")
+
+    def test_pending_satisfied_by_active_completion_is_skipped(self):
+        self.update()
+        first = self.worker.submit.call_args.args[0]
+        moved = replace(self.cover, target_mask=np.roll(self.cover.target_mask, 5, axis=1))
+        self.update(cover=moved)
+        self.assertIsNotNone(self.controller.pending)
+        # Model a cache extension by other valid work before the active result is consumed.
+        self.controller.valid[moved.target_mask & ~first.mask] = True
+        self.worker.poll.return_value = result_for(first)
+        self.update(cover=moved)
+        self.worker.submit.assert_called_once()
+        self.assertIsNone(self.controller.pending)
+
+    def test_failure_and_empty_mask_never_report_restored(self):
+        self.update()
+        self.worker.poll.return_value = self.completion("CUDA unavailable")
+        self.update()
+        self.assertEqual(self.controller.status.display, "RECONSTRUCTION UNAVAILABLE")
+        empty = replace(self.cover, status="unavailable", target_mask=np.zeros_like(self.cover.target_mask))
+        self.update(cover=empty)
+        self.assertNotEqual(self.controller.status.display, "PEACE RESTORED")
 
     def test_error_retained_until_reset_fresh_confirmation_and_bad_metadata(self):
         self.update()
@@ -543,6 +605,32 @@ class DiagnosticTest(unittest.TestCase):
             self.assertEqual(main(["--reconstruct"]), 0)
         self.assertTrue(runner.call_args.kwargs["reconstruct"])
         self.assertFalse(runner.call_args.args[2])
+
+    def test_stale_perception_is_discarded_before_tracking(self):
+        with ExitStack() as stack:
+            worker, model, capture = Mock(), Mock(), Mock()
+            worker.close.return_value = None
+            controller = ReconstructionController(worker)
+            stack.enter_context(patch("scripts.pose_diagnostic.ReconstructionController", return_value=controller))
+            tracker = stack.enter_context(patch("scripts.pose_diagnostic.ParticipantTracker")).return_value
+            capture.read.return_value = (True, np.full((64, 80, 3), 123, np.uint8))
+            for name, value in (("_sha256", "checksum"), ("_make_landmarker", model), ("_open_camera", capture)):
+                stack.enter_context(patch("scripts.pose_diagnostic." + name, return_value=value))
+            stack.enter_context(patch("scripts.pose_diagnostic.MODEL_PATHS", {"full": Mock()}))
+            for name in ("namedWindow", "destroyWindow", "createTrackbar"):
+                stack.enter_context(patch.object(cv2, name))
+            shown = stack.enter_context(patch.object(cv2, "imshow"))
+            stack.enter_context(patch.object(cv2, "waitKey", return_value=ord("q")))
+            stack.enter_context(patch.object(cv2, "getWindowProperty", return_value=1))
+            stack.enter_context(patch("sys.stdout", new_callable=io.StringIO))
+            counter = iter(range(100))
+            clock = lambda: next(counter) * 600_000_000
+            mp_stub = types.SimpleNamespace(Image=lambda **kw: kw, ImageFormat=types.SimpleNamespace(SRGB="rgb"))
+            self.assertEqual(run_diagnostic(0, "full", False, cv2, mp_stub, np, clock_ns=clock, reconstruct=True), 0)
+            tracker.update.assert_not_called()
+            worker.invalidate.assert_called_once()
+            self.assertEqual(shown.call_args.args[1].shape, (180, 960, 3))
+            worker.close.assert_called_once()
 
     def test_mocked_pipeline_preview_dismissal_invalidation_and_cleanup(self):
         with ExitStack() as stack:

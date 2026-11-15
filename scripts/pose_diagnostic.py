@@ -482,7 +482,43 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
             mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
             inference_start_ns = clock_ns()
             result = landmarker.detect_for_video(mp_image, timestamp_ms)
-            inference_ms = (clock_ns() - inference_start_ns) / 1_000_000
+            inference_end_ns = clock_ns()
+            inference_ms = (inference_end_ns - inference_start_ns) / 1_000_000
+            # Provisional application-read age guard; this does not measure sensor latency.
+            if reconstruct and (inference_end_ns < read_ns or inference_end_ns - read_ns > 1_000_000_000):
+                reconstructor.worker.invalidate()
+                reconstructor.key = reconstructor.active = reconstructor.pending = reconstructor.result = None
+                tracker.reset()
+                evidence_calculator.reset()
+                interaction_machine.reset()
+                timing.clear_pending()
+                if snapshot_created:
+                    cv2.destroyWindow(snapshot_window)
+                    snapshot_created = False
+                if debug_created:
+                    cv2.destroyWindow(debug_window)
+                    debug_created = False
+                stale = np.zeros((180, 960, 3), dtype=np.uint8)
+                cv2.putText(stale, "STALE PERCEPTION - waiting for fresh aligned frame", (15, 60),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, (90, 220, 255), 1, cv2.LINE_AA)
+                cv2.putText(stale, "d mode | r reset | q / Esc exit", (15, 110),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, (240, 240, 240), 1, cv2.LINE_AA)
+                cv2.imshow(window, stale)
+                key = cv2.waitKey(1) & 0xFF
+                if key == ord("d"):
+                    interaction_enabled = not interaction_enabled
+                elif key == ord("r"):
+                    reconstructor.reset()
+                    pending_reset = True
+                try:
+                    visible = cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) >= 1
+                except cv2.error:
+                    visible = False
+                if not visible:
+                    window_created = False
+                if key in (ord("q"), 27) or not visible:
+                    break
+                continue
             pose_count = len(getattr(result, "pose_landmarks", None) or [])
             mask_count = len(getattr(result, "segmentation_masks", None) or [])
             warmup = sequence <= WARMUP_FRAMES
