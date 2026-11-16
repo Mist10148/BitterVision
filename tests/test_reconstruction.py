@@ -429,13 +429,12 @@ class ControllerTest(unittest.TestCase):
                     replace(good, generated_mask=good.generated_mask.astype(np.uint8)),
                     replace(good, generated_mask=good.generated_mask[:-1]),
                     replace(good, width=1)):
-            self.worker.poll.return_value = bad
-            self.update()
-            self.assertEqual(self.controller.status.state, "unavailable")
+            with self.assertRaises(ValueError):
+                self.controller._admit(bad)
             np.testing.assert_array_equal(self.controller.pixels, before_pixels)
             np.testing.assert_array_equal(self.controller.valid, before_valid)
-        self.worker.poll.return_value = replace(good, error="synthetic failure")
-        self.update()
+        with self.assertRaises(ValueError):
+            self.controller._admit(replace(good, error="synthetic failure"))
         np.testing.assert_array_equal(self.controller.valid, before_valid)
         with self.assertRaises(ValueError):
             self.controller._admit(replace(good, request=replace(good.request,
@@ -454,6 +453,68 @@ class ControllerTest(unittest.TestCase):
         self.update(replace(self.tracking, metadata=metadata), replace(self.interaction, metadata=metadata),
                     replace(self.cover, metadata=metadata))
         self.assertFalse(self.controller.valid.any())
+
+    def test_malformed_issued_results_leave_cache_unchanged(self):
+        for field in ("prediction", "generated_mask", "width", "outside_mask"):
+            with self.subTest(field=field):
+                self.setUp()
+                self.update()
+                good = self.completion()
+                changes = dict(prediction=good.prediction.astype(np.float32))
+                if field == "generated_mask":
+                    changes = dict(generated_mask=good.generated_mask.astype(np.uint8))
+                elif field == "width":
+                    changes = dict(width=1)
+                elif field == "outside_mask":
+                    changes = dict(generated_mask=np.ones_like(good.generated_mask))
+                self.worker.poll.return_value = replace(good, **changes)
+                self.update()
+                self.assertEqual(self.controller.status.state, "unavailable")
+                self.assertFalse(self.controller.valid.any())
+                self.assertFalse(self.controller.pixels.any())
+                np.testing.assert_array_equal(self.controller.covered.frame, self.cover.frame)
+
+    def test_cache_survives_mode_off_but_scene_and_size_changes_clear_it(self):
+        self.update()
+        self.worker.poll.return_value = self.completion()
+        self.update()
+        valid = self.controller.valid.copy()
+        self.worker.poll.return_value = None
+        self.update(interaction=replace(self.interaction, state=InteractionState.DISABLED))
+        np.testing.assert_array_equal(self.controller.valid, valid)
+        np.testing.assert_array_equal(self.controller.covered.frame, self.frame)
+        self.update()
+        np.testing.assert_array_equal(self.controller.replacement, self.cover.target_mask & valid)
+        for width, height, generation in ((80, 64, 1), (96, 72, 1)):
+            metadata = replace(self.tracking.metadata, width=width, height=height, scene_generation=generation)
+            self.frame = np.full((height, width, 3), 31, np.uint8)
+            cover = replace(self.cover, metadata=metadata, frame=self.frame.copy(),
+                            target_mask=np.zeros((height, width), bool), alpha=np.zeros((height, width), np.float32))
+            self.update(replace(self.tracking, metadata=metadata),
+                        replace(self.interaction, metadata=metadata), cover)
+            self.assertEqual(self.controller.valid.shape, (height, width))
+            self.assertFalse(self.controller.valid.any())
+
+    def test_pending_same_mask_uses_newest_original_frame(self):
+        self.update()
+        first = self.worker.submit.call_args.args[0]
+        moved = replace(self.cover, target_mask=np.roll(self.cover.target_mask, 5, axis=1))
+        self.update(cover=moved)
+        pending = self.controller.pending
+        self.assertIsNotNone(pending)
+        metadata = replace(self.tracking.metadata, frame_id=2, timestamp=self.tracking.metadata.timestamp + .05)
+        self.frame = np.full_like(self.frame, 123)
+        self.update(replace(self.tracking, metadata=metadata),
+                    replace(self.interaction, metadata=metadata), replace(moved, metadata=metadata))
+        self.assertEqual(self.controller.pending.metadata, metadata)
+        np.testing.assert_array_equal(self.controller.pending.frame, self.frame)
+        self.worker.submit.assert_called_once()
+        self.worker.poll.return_value = result_for(first)
+        self.update(replace(self.tracking, metadata=metadata),
+                    replace(self.interaction, metadata=metadata), replace(moved, metadata=metadata))
+        submitted = self.worker.submit.call_args.args[0]
+        self.assertEqual(submitted.metadata, metadata)
+        np.testing.assert_array_equal(submitted.frame, self.frame)
 
     def test_cached_pixels_do_not_replace_protected_bystander(self):
         self.update()

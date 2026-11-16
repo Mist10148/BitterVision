@@ -501,7 +501,7 @@ This task exposes integration problems before Phase 3. Full cache behavior and s
 - [x] Preserve enough surrounding scene context for reconstruction; record any crop-to-frame transform if cropping is used.
 - [x] Restore generated output to source coordinates after resizing/padding and validate shape and finite pixel values.
 - [x] Preserve job identity, scene generation, interaction generation, source time, and generated-region metadata with the result.
-- [ ] Verify the actual selected model/checkpoint/runtime in the model inventory and pin the tested environment.
+- [x] Verify the actual selected model/checkpoint/runtime in the model inventory and pin the tested environment.
 - [x] Confirm the job uses the original frame, not the already painted-over display frame.
 - [x] Confirm no required empty-scene input or silent prerecorded background is used.
 - [x] Measure request-to-usable-output latency including preprocessing, device transfer, inference, and output conversion.
@@ -509,6 +509,8 @@ This task exposes integration problems before Phase 3. Full cache behavior and s
 **Done when:** A valid inference result is usable in the application's coordinate system with traceable timing and provenance.
 
 **November 15 evidence:** Eight items have synthetic software and CUDA evidence in `docs/TEST_REPORT.md`. The environment inventory is recorded, but a complete installable dependency lock is not established: create and verify one in a clean environment before checking the remaining item. Participant-image quality, live usability and human review remain pending.
+
+**November 16 completion:** All nine implementation items are verified. The two requirements files pin all 49 runtime distributions, reproduced in a new Windows x64 Python 3.12.10 `.venv-repro`. Dependency consistency, exact installed-pin comparison, pose initialization, real CUDA adapter/worker checks, and 160 automated tests passed. Actual source revision and model hashes match the inventory. Participant quality, human review, and checkpoint terms review remain pending. See the November 16 report for commands and timings.
 
 ### Task 3.2 — Implement the background cache and validity mask
 
@@ -525,6 +527,8 @@ This task exposes integration problems before Phase 3. Full cache behavior and s
 **Done when:** The cache can be reused without treating old people-containing source pixels as valid background.
 
 **November 15 evidence:** Nine items have deterministic synthetic coverage; see `docs/TEST_REPORT.md`. Live participant quality, current-change CUDA execution, and human review remain pending. Expanded scheduling and status transitions remain Task 3.3; blending and calibration remain Task 3.4.
+
+**November 16 audit:** Fixed pending requests retaining an older original frame when the target mask stayed unchanged. Added three focused regressions and corrected malformed-cache tests to exercise admission directly. All 160 tests passed, followed by a real CUDA controller run covering movement, cache extension, overlap retention, mode-off reuse, reset during work, and clean shutdown. Current-change CUDA execution is verified. Live participant quality and human review remain pending; Task 3.4 calibration remains open.
 
 ### Task 3.3 — Composite reconstruction, cover, and live content
 

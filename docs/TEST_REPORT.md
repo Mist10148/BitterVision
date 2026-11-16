@@ -485,3 +485,53 @@ changes outside the effect. All nine Task 3.4 checkboxes remain open pending the
 full evidence, including real-scene visual review. Hidden content is synthesized,
 not recovered; the supported cache assumes a fixed camera and mostly static scene
 and needs manual reset after a material scene change.
+
+## Tasks 3.1 and 3.2 — completion and cache audit — November 16, 2026
+
+Task 3.1's nine implementation items are verified. Task 3.2's cache audit found and fixed one pending-snapshot freshness defect. Human review, participant quality evaluation, and checkpoint terms review remain pending. Inputs were synthetic arrays and mocked capture/model data. No webcam was opened and no participant media was used.
+
+### Reproduced environment and artifacts
+
+Created a new ignored `E:\BitterVision\.venv-repro` using CPython 3.12.10 x64 and uv 0.11.2, with pip 26.3. The original `.venv` contains CPU-only PyTorch and lacks the full runtime. The verified environment uses an NVIDIA GeForce RTX 4050 Laptop GPU, 6,141 MiB total device memory, driver 616.92, PyTorch 2.12.1+cu132, torchvision 0.27.1+cu132, CUDA wheel runtime 13.2, and FP32 on cuda:0. NumPy is 2.5.4 and OpenCV is 5.0.0.
+
+Expanded `requirements.txt` with OmegaConf, Kornia, PyTorch Lightning, and their transitive dependencies. Both requirements files together pin all 49 runtime distributions. Exact installed-version comparison passed for every pin, and pip was the only additional installed distribution. The CUDA constraint in the general requirements file protects the selected torch/torchvision versions during dependency resolution. The complete historical research environment was larger than the imported runtime requires.
+
+The source revision and all three artifact hashes were reverified locally and match the Task 3.1 inventory above. The archive revision remains `05cb2be7f8dbe6ca7c6e78f4fc827a4b2baaa4a`. The model/runtime inventory is also recorded in `docs/TECHNICAL.md`.
+
+Actual installation commands were run from the repository root. The final pip command also confirmed the CUDA requirements were satisfied after runtime installation.
+
+```powershell
+uv venv --python .venv/Scripts/python.exe --seed .venv-repro
+uv pip install --python .venv-repro/Scripts/python.exe --index-url https://download.pytorch.org/whl/cu132 -r requirements-torch.txt
+& .\.venv-repro\Scripts\python.exe -m pip install -r requirements.txt
+& .\.venv-repro\Scripts\python.exe -m pip install --index-url https://download.pytorch.org/whl/cu132 -r requirements-torch.txt
+```
+
+### Defect and regression coverage
+
+While an active inference ran, a useful pending request was refreshed only when its target mask changed. Advancing camera frames with an unchanged mask therefore retained an older source image and timestamp. A new regression reproduced the failure before the fix. The controller now refreshes pending snapshots when source metadata advances, and the regression verifies the latest original frame reaches actual submission.
+
+Added checks for malformed issued results preserving empty cache storage, and for mode-off retention followed by scene/dimension invalidation. Corrected the earlier malformed-cache loop to call admission directly. That loop had replayed already-consumed completions, which were discarded before validation. It now verifies rejection preserves existing accepted pixels and validity. Existing tests cover bystander protection, movement, overlap ownership, new interactions, source-coordinate conventions, stale results, reset epochs, failures, and bounded cleanup.
+
+### Verification results
+
+| Check | Result | Observed evidence |
+| --- | --- | --- |
+| Clean dependency install and exact pins | PASSED | 49 runtime pins match installed versions; `python -m pip check` reports no broken requirements. |
+| OpenCV and NumPy checks | PASSED | Synthetic image conversion and dot product 112. |
+| Pose initialization | PASSED | MediaPipe 1.2.2 created the Lite PoseLandmarker from the local asset. |
+| CUDA computation | PASSED | CUDA 13.2 available; RTX 4050; synchronized tensor result 36. |
+| Inpainting adapter | PASSED | `check_environment.py inpainting` returned an 80×64 synthetic output on cuda:0, FP32, 1,656.250 ms measured elapsed. |
+| Full regression suite | PASSED | `python -m unittest discover -s tests -v` ran 160 tests in 40.255 seconds, OK. |
+| Final reconstruction regressions | PASSED | After correcting the older admission test, `python -m unittest tests.test_reconstruction -v` ran all 31 reconstruction tests in 27.800 seconds, OK. Compilation and `git diff --check` also passed. |
+| Script and module diagnostic entry points | PASSED | Both `scripts/pose_diagnostic.py --help` and `-m scripts.pose_diagnostic --help` exited 0. |
+| Spawned worker smoke | PASSED | `python -m scripts.reconstruction --smoke` returned source-sized 80×64 output, 7,453.0 ms total and 58.524 ms adapter time; exit 0. |
+| Real CUDA controller/cache integration | PASSED | Four accepted synthetic jobs, source 641×479, resized 320×239, padded 320×240. Valid cache grew from 21,301 to 32,041 to 42,781 pixels, then reset and repopulated to 21,301 pixels. |
+
+The real controller run used one resident worker. Total/adapter milliseconds for accepted jobs were 9,281.0/65.300, 94.0/64.458, 109.0/68.147, and 110.0/87.085. Loading took 6,703.0 ms and the isolated warm-up took 563.0 ms. These are individual samples. They include application scheduling and do not establish live latency targets.
+
+Array assertions verified generated support stayed within each request mask, source pixels outside generated support were preserved, current-frame pixels outside the effect remained exact, fallback stayed opaque, and overlapping accepted cache pixels were retained. The script refreshed the same-mask pending snapshot, disabled composition while retaining cache, reset immediately after submission, verified late work could not repopulate validity, then accepted fresh work. Worker shutdown returned no warning. Synthetic test driver and logs are retained locally under ignored `outputs/task31-verification/`.
+
+A follow-up strengthened the real CUDA reset check by waiting for worker status `running` before resetting. It passed with the same cache-growth counts and clean shutdown. Accepted total/adapter samples were 8,125.0/72.096, 94.0/64.874, 94.0/68.802, and 94.0/65.918 ms, with one 5,719.0 ms load and 375.0 ms warm-up. The final machine-readable record is `outputs/task31-verification/cuda-cache.json`; the driver is `cuda_cache_check.py` in that directory.
+
+PyTorch emitted an optional Triton FLOP-counting warning, and MediaPipe emitted feedback-manager notices. All listed checks exited successfully. Live participant output, static-scene calibration, visual quality, and human review remain pending under their existing task items.

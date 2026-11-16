@@ -170,3 +170,9 @@ and human review remain pending; see `docs/TEST_REPORT.md`.
 ## Task 3.3 assistance — November 15, 2026
 
 AI assisted the approved live composition and scheduling changes, synthetic checks, real CUDA checks, and documentation. No participant media was used. Live participant evaluation, expanded freshness/status tests, calibration, and human review remain pending.
+
+## Tasks 3.1 and 3.2 completion/debug assistance — November 16, 2026 (PHT)
+
+OpenAI Codex implemented the approved environment-reproduction and cache-audit plan. Assistance included dependency/import inspection, extending the two-file runtime pin set, installing a fresh local CUDA environment, verifying source revision and checkpoint hashes, reproducing and fixing pending snapshot freshness when masks stay unchanged, and adding/correcting cache regressions. Affected artifacts are `requirements.txt`, `scripts/reconstruction.py`, `tests/test_reconstruction.py`, README, phase checklist, technical notes, and test report.
+
+Verification used synthetic arrays and mocked inputs, plus real local CUDA adapter, spawned-worker, and controller/cache inference. The full suite passed 160 tests. No participant footage was captured, used, saved, or uploaded. No sub-agents were used. Human review, participant evaluation, and checkpoint terms review remain pending. Commands, environment details, measured samples, and the limitations are recorded in the November 16 test report.

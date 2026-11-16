@@ -15,7 +15,7 @@ py -3.12 -m venv .venv
 & .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-The PyTorch packages are pinned separately because they must come from the official CUDA 13.2 wheel index. The remaining pinned packages come from PyPI. `.venv` is project-local and ignored by Git.
+The PyTorch packages are pinned separately because they must come from the official CUDA 13.2 wheel index. The remaining pinned packages come from PyPI and include the pose and reconstruction runtime dependencies. `requirements.txt` constrains the CUDA package versions during dependency resolution. These pins target Windows x64 and Python 3.12.10. `.venv` is project-local and ignored by Git.
 
 Download the official MediaPipe Pose Landmarker Lite asset to the ignored `.models` directory:
 
@@ -64,9 +64,18 @@ py -3.12 -m venv .venv-repro
 & .\.venv-repro\Scripts\python.exe scripts\check_environment.py numpy
 & .\.venv-repro\Scripts\python.exe scripts\check_environment.py pose
 & .\.venv-repro\Scripts\python.exe scripts\check_environment.py gpu
+& .\.venv-repro\Scripts\python.exe scripts\check_environment.py inpainting
+& .\.venv-repro\Scripts\python.exe -m scripts.reconstruction --smoke
 ```
 
-The same ignored model asset can be used by both environments.
+The same ignored model assets can be used by both environments. The inpainting checks also require the pinned LaMa source and checkpoint described below.
+
+The November 16, 2026 verification uses `.venv-repro` on this PC. Its original `.venv` contains CPU-only PyTorch and lacks the full runtime. Use the verified interpreter for reconstruction and tests:
+
+```powershell
+& .\.venv-repro\Scripts\python.exe scripts\pose_diagnostic.py --index 0 --model lite --reconstruct
+& .\.venv-repro\Scripts\python.exe -m unittest discover -s tests -v
+```
 
 ### Camera check and raw preview
 
@@ -268,7 +277,7 @@ if (-not (Test-Path -LiteralPath '.models\lama-source\.git')) {
 git -C .models/lama-source checkout 786f5936b27fb3dacd2b1ad799e4de968ea697e7
 ```
 
-The existing local Python environment already contains the tested PyTorch/CUDA, OpenCV, NumPy, Pillow, OmegaConf, Kornia, and PyTorch Lightning packages; no additional installation is required. Run the synthetic CUDA integration check (it saves no image):
+Install both requirements files using the setup commands above to obtain PyTorch/CUDA, OpenCV, NumPy, Pillow, OmegaConf, Kornia, PyTorch Lightning, and their pinned dependencies. Run the synthetic CUDA integration check with that environment (it saves no image):
 
 ```powershell
 & .\.venv\Scripts\python.exe scripts\check_environment.py inpainting --model-dir .models\big-lama

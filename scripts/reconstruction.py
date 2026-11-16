@@ -430,7 +430,8 @@ class ReconstructionController:
             supported = cv2.resize(cv2.resize(target.astype(np.uint8), size, interpolation=cv2.INTER_NEAREST),
                                    (m.width, m.height), interpolation=cv2.INTER_NEAREST).astype(bool) & need
             if supported.any():
-                if self.pending is None or not np.array_equal(self.pending.mask, target):
+                if (self.pending is None or self.pending.metadata != m
+                        or not np.array_equal(self.pending.mask, target)):
                     self.pending = ReconstructionRequest(self.next_id, m, interaction.interaction_generation,
                         interaction.active_pair, covered.status, frame, target, time.monotonic())
                     self.next_id += 1
