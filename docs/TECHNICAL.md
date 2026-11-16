@@ -199,7 +199,7 @@ The reconstruction controller owns a source-sized uint8 BGR buffer and a separat
 
 After the worker's epoch/key checks and the controller's current interaction, scene, pair, and request-ID checks, a successful result is validated before admission. Only its boolean generated mask is eligible; copied source pixels outside it never become valid. Existing valid pixels win overlaps, and repeated results do not change them. Scene key changes replace the buffers; explicit reset clears them and advances the worker epoch. Request IDs are not reused on reset, including when the diagnostic's default numeric scene generation remains unchanged.
 
-For each aligned frame, `replacement = current_target & validity` and `fallback = current_target & ~validity`. The target comes from the current trusted, bystander-protected cover. The controller copies the current cover frame and pastes cached pixels only in replacement, leaving fallback opaque and the existing feather boundary intact. Same-scene cache survives mode-off and new interactions, but an inactive, suppressed, or untrusted target cannot apply it. Failures retain the cover and report unavailable.
+For each aligned frame, `effect = alpha > 0`, `replacement = effect & validity`, and `fallback = effect & ~validity`, provided the current trusted, bystander-protected cover has an opaque target. This Task 3.4 update extends the earlier opaque-core-only support to the outward feather band. Cached pixels blend with current source pixels through the cover alpha. Alpha is exactly one throughout the target interior; invalid support retains existing cover, and outside-effect pixels remain exact. Same-scene cache survives mode-off and new interactions, but an inactive, suppressed, or untrusted target cannot apply it. Failures retain cover and report unavailable.
 
 ### Task 3.3 update — live composition and scheduling
 
@@ -227,9 +227,11 @@ The cache assumes a mostly static scene and cannot detect camera movement, light
 
 ### Task 3.4 boundary investigation
 
-The current target is opaque in the cover result; its outward feather band blends
-black with the current frame. The reconstruction controller replaces only
-`current_target & validity`, so its edge meets that black-cover band directly.
+The target interior is opaque in the cover result. Before Task 3.4, the
+reconstruction met an outward band that blended black with the current frame.
+The controller now requests the full guarded positive-alpha support and blends
+validated cached predictions through that same outward alpha. Missing generated
+support retains the cover, and status remains incomplete while fallback exists.
 The worker's nearest-neighbor mask downsampling and restoration can lose thin
 support; those target pixels remain opaque fallback, not valid generated content.
 Accepted cache pixels win overlaps when new generated regions are admitted. No
@@ -239,5 +241,31 @@ outer boundary and cache joins has not been assessed on a consented scene.
 The 640×480 dilation/feather defaults of 2/2 are provisional. Both radii scale
 by the smaller source-dimension ratio, rounded and clamped to one pixel; inference
 uses a 320-pixel long-side cap with right/bottom padding to multiples of eight.
-The diagnostic calls `apply_cover` with these defaults. Change them only after
-the private calibration described in the test report.
+The diagnostic accepts `--dilation` and `--feather`, validated by `CoverConfig`,
+while retaining these defaults pending calibration.
+
+### Task 3.4 calibration interfaces
+
+`scripts/boundary_calibration.py` provides explicit `capture`, `replay`, and `review`
+commands. Capture uses the production bounded perception worker and tracker,
+with operator-selected trusted pair IDs. Pressing c starts lossless sampled
+recording. Its version-1 manifest stores original frame metadata, identity
+coordinates, landmark/track evidence, and relative PNG/float32 NPZ paths.
+Replay loads arrays with pickle disabled and validates source/mask alignment.
+
+Manual-pair `InteractionResult` records are confined to the calibration tool,
+labeled explicitly, and still use production identity and bystander safeguards.
+Replay uses `apply_cover`, `ReconstructionController`, and the real spawned
+worker. A measurement subclass adds per-request CUDA allocation/reservation
+peaks without changing generator behavior or the request/result contract.
+One model process is retained across variants, with explicit cache reset between
+variants and between every frame of the per-frame baseline.
+
+Each replay invocation samples at most 20 identical source indices and stops
+within its 900-second budget, preserving partial artifacts on failure. Reports
+include owned output masks, status, request counts, timings/provenance, sampled
+device-wide memory, and mean absolute generated-pixel changes in shared opaque
+interiors. Source context and real scene changes can influence those differences;
+there is no hidden-scene ground truth. Cold startup is present in the first
+request's total time. Local review records visited frames and a selected variant,
+without automatically certifying visual quality or modifying runtime defaults.

@@ -567,3 +567,40 @@ The new worker and UI regressions are in `tests/test_perception_worker.py`. Exis
 An operator-led camera session ran through the normal script entry point with camera index 0, DirectShow, Lite, and `--reconstruct`. Recording and still saving were disabled. The app exited cleanly with 851 captured frames, 778 accepted processed frames, 57 replaced pending frames, zero stale frames/comparisons, and 15 worker-discarded completions. There was no cleanup warning or application error. The last 120 application-read-to-submit samples had latest 285.55 ms and p95 396.88 ms. This p95 exceeds the provisional 250 ms PRD target; integrated performance tuning remains Task 3.6. These application timestamps exclude sensor buffering and physical screen latency.
 
 No scenario intervals, hug confirmations, or reconstruction requests were logged in that session. The operator supplied no qualitative scenario observations and explicitly ended live testing for now. The remaining Task 3.3 participant-trial checkbox stays open until a session verifies slight movement during a hug, cached/unreconstructed overlap, separation, a new interaction elsewhere, bystander preservation, and status transitions. The camera is released. Text logs remain under ignored `outputs/task33-verification/live.stdout.log` and `live.stderr.log`; no participant images or video were saved. The README describes the remaining scenario keys and frame/time notes. Human review and calibration remain pending.
+
+## Task 3.4 — boundary implementation and calibration tooling — November 16, 2026
+
+Implemented generated-background feathering and an explicit local capture/replay/review workflow. Default dilation/feather remain 2/2 pending participant calibration. The normal gesture-triggered entry point retains its detection rules and accepts explicit `--dilation` / `--feather` values.
+
+### Boundary and cache behavior
+
+Reconstruction now requests the entire current, guarded positive-alpha support, including the outward feather band. Opaque target pixels require alpha exactly one. Accepted cache pixels blend with the original current source through alpha; invalid support keeps the existing cover. Replacement/fallback masks and status checks cover the full effect support. Outside-effect pixels remain exact, bystander guards remain enforced, and first-accepted cache pixels retain precedence on overlap. No temporal averaging, accumulated target-mask union, or timed reveal was added.
+
+Alpha validation rejects non-finite, out-of-range, complex, or nonnumeric values and nonopaque interiors before cache state changes. Updated tests construct consistent moving core/alpha masks and verify feathered generated pixels, opaque interiors, missing-band fallback, truthful status, stable overlap, reset, and non-target preservation.
+
+### Tooling and automated evidence
+
+`scripts/boundary_calibration.py` supports explicit `capture`, `replay`, and `review` commands. Capture uses production perception/tracking and saves only after the operator presses c with a reliably tracked selected pair. It stores original PNG frames, float32 NPZ masks, and versioned JSON observations/timestamps under ignored `outputs/task34/`. No pickle loading is used. Manual-pair activation is explicitly labeled and still applies production trust and bystander protection rules.
+
+Replay shares exact recorded source indices and observations across dilation, feather, and cached/per-frame variants. Each invocation uses at most 20 source frames and a maximum 900-second processing deadline, with bounded worker/memory-sampler cleanup afterward. Reports retain per-frame cover/result/mask artifacts, generation coverage, request count, timings/provenance, sampled device-wide memory, per-request framework allocation/reservation peaks, and shared opaque-interior generated-pixel differences. Local review supports cover/result comparison, a direct-switch preview, frame navigation, and operator selection. Selecting a variant does not automatically certify quality or change defaults.
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Boundary/controller and initial tool regressions | PASSED | 22 tests in 7.104 seconds. |
+| Full regression suite | PASSED | 177 tests in 53.247 seconds. |
+| Final full regression suite | PASSED | 180 tests in 110.749 seconds, including capture, local review, and the native-window cleanup regression. |
+| Capture and local-review checks | PASSED | Seven calibration tests in 3.995 seconds, including preview-only saving suppression, explicit start, exact original-source saving, manifest/mask round trip, resource release, and operator-selection persistence. |
+| Final focused checks | PASSED | 25 calibration/controller checks in 12.027 seconds after fixing the native-window close path. |
+| Real CUDA comparison | PASSED | Three identical synthetic 640×480 inputs produced one cached request and three per-frame requests using the real spawned generator. Source indices matched; model/provenance checks and worker cleanup passed. |
+| Normal CUDA worker entry point | PASSED | `python -m scripts.reconstruction --smoke` returned an 80×64 output, 17,796.0 ms total and 144.330 ms adapter time; exit 0. |
+| CLI, compilation, dependency and whitespace checks | PASSED | Normal diagnostic script/module help and calibration help passed; pip check found no broken requirements; compilation and git diff checks passed. |
+
+The real synthetic comparison report is retained locally at `outputs/task34-verification/synthetic-session/replays/20261116-214119-9e2175/report.json`. Cached elapsed time was 16.547 seconds including cold worker/model startup; per-frame elapsed was 0.969 seconds using that resident model. These totals have different startup conditions and cannot establish a throughput advantage. The first request reported 10,797.0 ms loading, 1,312.0 ms warm-up, and 132.826 ms adapter time. Its framework allocation/reservation peaks were 281,010,688 / 337,641,472 bytes. Device-wide sampling at 250 ms observed at most 1,833 MiB used and at least 4,088 MiB free across 55 samples; short peaks can be missed. Identical synthetic inputs do not establish participant quality or a real-scene flicker improvement.
+
+### Participant evidence and remaining limitations
+
+The user selected a new consented local recording and operator-only visual review. A camera-index-0 DirectShow calibration preview was opened after the software checks. It was closed before c was pressed, so no participant recording was saved. Native close exposed a duplicate-window-destruction exception after camera/worker release. The cleanup now handles an already destroyed window, and a focused regression covers native property/destroy errors. The user explicitly deferred recording and requested the tools be completed now. The camera session is ended; capture and local review remain pending. No calibrated radii or visual-quality success is claimed.
+
+Known limitations include conservative downsampling/restoration losing thin generated support, resulting cover pixels, nearest-neighbor prediction boundaries, possible joins between independent generated extensions, provisional mask morphology, and the static-scene cache assumption. Unseen content is synthesized rather than recovered. Actual lines, textures, shadows, body outlines, and bystander boundaries still need local participant-output review. The direct switch remains the default. The conditional 150 ms reveal experiment will be considered only if the baseline review identifies a need, with tests and local review before adoption.
+
+In the real synthetic comparison, the 8,256-pixel opaque core was generated, with 9,338 valid effect pixels and 14 remaining fallback pixels in the feather support. Status therefore stayed incomplete. Both cached and per-frame modes had zero shared-interior change on the identical inputs. This establishes reusable implementation behavior and request reduction, while real-scene stability improvement remains unmeasured.

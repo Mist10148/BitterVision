@@ -388,6 +388,10 @@ class ReconstructionController:
                 or not isinstance(covered.target_mask, np.ndarray) or covered.target_mask.dtype != np.bool_ or covered.target_mask.shape != shape
                 or not isinstance(covered.alpha, np.ndarray) or covered.alpha.shape != shape):
             raise ValueError("Reconstruction inputs must be source-sized and aligned")
+        if (not np.issubdtype(covered.alpha.dtype, np.number) or np.iscomplexobj(covered.alpha)
+                or not np.isfinite(covered.alpha).all() or np.any(covered.alpha < 0)
+                or np.any(covered.alpha > 1) or np.any(covered.alpha[covered.target_mask] != 1)):
+            raise ValueError("Cover alpha must be finite in [0,1] and opaque throughout the target")
         scene = (m.scene_generation, m.width, m.height, m.transform)
         if scene != self.scene:
             self.scene = scene
@@ -423,7 +427,8 @@ class ReconstructionController:
             if self.result.error:
                 self.failure = self.result.error
                 self.pending = None
-        target = covered.target_mask if eligible and covered.status in ("covering", "partial") else np.zeros(shape, dtype=bool)
+        target = (covered.alpha > 0 if eligible and covered.status in ("covering", "partial")
+                  and covered.target_mask.any() else np.zeros(shape, dtype=bool))
         self.replacement = target & self.valid
         self.fallback = target & ~self.valid
         if key is not None and self.failure is None:
@@ -468,7 +473,11 @@ class ReconstructionController:
         else:
             self.status = ReconstructionStatus("ready", "Current target fully reconstructed", "PEACE RESTORED")
         assembled = covered.frame.copy() if eligible else frame.copy()
-        assembled[self.replacement] = self.pixels[self.replacement]
+        assembled[~target] = frame[~target]
+        alpha = covered.alpha[self.replacement, None]
+        assembled[self.replacement] = np.rint(
+            frame[self.replacement].astype(np.float32) * (1 - alpha)
+            + self.pixels[self.replacement].astype(np.float32) * alpha).astype(np.uint8)
         self.covered = replace(covered, frame=assembled)
         return self.result
 

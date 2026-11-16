@@ -486,7 +486,7 @@ class ControllerTest(unittest.TestCase):
         np.testing.assert_array_equal(self.controller.valid, valid)
         np.testing.assert_array_equal(self.controller.covered.frame, self.frame)
         self.update()
-        np.testing.assert_array_equal(self.controller.replacement, self.cover.target_mask & valid)
+        np.testing.assert_array_equal(self.controller.replacement, (self.cover.alpha > 0) & valid)
         for width, height, generation in ((80, 64, 1), (96, 72, 1)):
             metadata = replace(self.tracking.metadata, width=width, height=height, scene_generation=generation)
             self.frame = np.full((height, width, 3), 31, np.uint8)
@@ -500,7 +500,8 @@ class ControllerTest(unittest.TestCase):
     def test_pending_same_mask_uses_newest_original_frame(self):
         self.update()
         first = self.worker.submit.call_args.args[0]
-        moved = replace(self.cover, target_mask=np.roll(self.cover.target_mask, 5, axis=1))
+        moved = replace(self.cover, target_mask=np.roll(self.cover.target_mask, 5, axis=1),
+                        alpha=np.roll(self.cover.alpha, 5, axis=1), frame=np.roll(self.cover.frame, 5, axis=1))
         self.update(cover=moved)
         pending = self.controller.pending
         self.assertIsNotNone(pending)
@@ -548,7 +549,7 @@ class ControllerTest(unittest.TestCase):
         self.assertIn(self.controller.status.state, ("ready", "unavailable"))
         np.testing.assert_array_equal(self.frame, req.frame)
         self.assertFalse(np.array_equal(self.frame, self.cover.frame))
-        np.testing.assert_array_equal(req.mask, self.cover.target_mask)
+        np.testing.assert_array_equal(req.mask, self.cover.alpha > 0)
 
     def test_stale_success_and_error_after_all_invalidations(self):
         for error in (None, "late failure"):
@@ -614,6 +615,39 @@ class ControllerTest(unittest.TestCase):
         self.update(cover=replace(self.cover, status="partial"))
         self.assertEqual(self.controller.status.display, "PARTIAL COVERAGE")
 
+    def test_valid_feather_blends_cached_pixels_with_current_source(self):
+        self.update()
+        req = self.worker.submit.call_args.args[0]
+        np.testing.assert_array_equal(req.mask, self.cover.alpha > 0)
+        self.controller.valid[:] = True
+        self.controller.pixels[:] = 211
+        self.update()
+        core = self.cover.target_mask
+        band = (self.cover.alpha > 0) & ~core
+        self.assertTrue(band.any())
+        output = self.controller.covered.frame
+        self.assertTrue(np.all(output[core] == 211))
+        expected = np.rint(self.frame[band] * (1 - self.cover.alpha[band, None])
+                           + 211 * self.cover.alpha[band, None]).astype(np.uint8)
+        np.testing.assert_array_equal(output[band], expected)
+        np.testing.assert_array_equal(output[self.cover.alpha == 0], self.frame[self.cover.alpha == 0])
+        self.assertEqual(self.controller.status.display, 'PEACE RESTORED')
+        self.controller.valid[band] = False
+        self.update()
+        np.testing.assert_array_equal(self.controller.covered.frame[band], self.cover.frame[band])
+        self.assertNotEqual(self.controller.status.display, 'PEACE RESTORED')
+
+    def test_invalid_alpha_rejected_before_cache_changes(self):
+        self.update()
+        before = self.controller.valid.copy()
+        for value in (np.nan, np.inf, -1.0, 1.1, 0.5):
+            with self.subTest(value=value):
+                alpha = self.cover.alpha.copy()
+                alpha[self.cover.target_mask] = value
+                with self.assertRaises(ValueError):
+                    self.update(cover=replace(self.cover, alpha=alpha))
+                np.testing.assert_array_equal(self.controller.valid, before)
+
     def test_thin_unsupported_need_does_not_retry(self):
         mask = np.zeros_like(self.cover.target_mask)
         mask[1, 1] = True
@@ -626,11 +660,12 @@ class ControllerTest(unittest.TestCase):
     def test_pending_satisfied_by_active_completion_is_skipped(self):
         self.update()
         first = self.worker.submit.call_args.args[0]
-        moved = replace(self.cover, target_mask=np.roll(self.cover.target_mask, 5, axis=1))
+        moved = replace(self.cover, target_mask=np.roll(self.cover.target_mask, 5, axis=1),
+                        alpha=np.roll(self.cover.alpha, 5, axis=1), frame=np.roll(self.cover.frame, 5, axis=1))
         self.update(cover=moved)
         self.assertIsNotNone(self.controller.pending)
         # Model a cache extension by other valid work before the active result is consumed.
-        self.controller.valid[moved.target_mask & ~first.mask] = True
+        self.controller.valid[(moved.alpha > 0) & ~first.mask] = True
         self.worker.poll.return_value = result_for(first)
         self.update(cover=moved)
         self.worker.submit.assert_called_once()

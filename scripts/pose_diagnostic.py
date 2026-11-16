@@ -18,7 +18,7 @@ try:
     from .perception_worker import PerceptionWorker, PerceptionRequest
     from .hug_evidence import HugEvidenceCalculator
     from .interaction import InteractionMachine
-    from .cover import apply_cover
+    from .cover import CoverConfig, apply_cover
     from .operator_ui import OperatorControls, OperatorTiming, TRACKBAR, render_operator
     from .reconstruction import ReconstructionController, render_snapshot
 except ImportError:
@@ -27,7 +27,7 @@ except ImportError:
     from perception_worker import PerceptionWorker, PerceptionRequest
     from hug_evidence import HugEvidenceCalculator
     from interaction import InteractionMachine
-    from cover import apply_cover
+    from cover import CoverConfig, apply_cover
     from operator_ui import OperatorControls, OperatorTiming, TRACKBAR, render_operator
     from reconstruction import ReconstructionController, render_snapshot
 
@@ -397,8 +397,9 @@ def _save_still(cv2, dashboard, sequence, run_id):
 
 
 def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, tracking=False,
-                   hug_evidence=False, interaction=False, cover=False, operator=False, reconstruct=False):
+                   hug_evidence=False, interaction=False, cover=False, operator=False, reconstruct=False, cover_config=None):
     clock_ns = clock_ns or time.perf_counter_ns
+    cover_config = cover_config or CoverConfig()
     model_path = MODEL_PATHS[model_name]
     landmarker = None
     capture = None
@@ -603,7 +604,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                         if show_diagnostic:
                             dashboard = _append_interaction_panel(cv2, np, dashboard, interaction_result, tracked)
                         if cover:
-                            covered = apply_cover(frame, tracked.metadata, tracked, interaction_result)
+                            covered = apply_cover(frame, tracked.metadata, tracked, interaction_result, cover_config)
                             if not operator:
                                 dashboard = _prepend_cover_panel(cv2, np, dashboard, frame, covered)
                         event = interaction_result.confirmation_event
@@ -792,7 +793,13 @@ def main(argv=None):
     parser.add_argument("--cover", action="store_true", help="cover the confirmed pair (enables tracking/evidence/interaction; d toggles, r resets)")
     parser.add_argument("--operator", action="store_true", help="operator comparison, controls and timing (enables the full cover pipeline)")
     parser.add_argument("--reconstruct", action="store_true", help="asynchronous perception and cached CUDA reconstruction (enables operator; r retries)")
+    parser.add_argument("--dilation", type=float, default=2, help="cover dilation radius at 640x480 (default: 2)")
+    parser.add_argument("--feather", type=float, default=2, help="outward feather radius at 640x480 (default: 2)")
     args = parser.parse_args(argv)
+    try:
+        cover_config = CoverConfig(dilation_radius=args.dilation, feather_radius=args.feather)
+    except ValueError as exc:
+        parser.error(str(exc))
     try:
         import cv2
         import mediapipe as mp
@@ -802,7 +809,7 @@ def main(argv=None):
         return 1
     return run_diagnostic(args.index, args.model, args.save_stills, cv2, mp, np,
                           tracking=args.tracking, hug_evidence=args.hug_evidence, interaction=args.interaction,
-                          cover=args.cover, operator=args.operator, reconstruct=args.reconstruct)
+                          cover=args.cover, operator=args.operator, reconstruct=args.reconstruct, cover_config=cover_config)
 
 
 if __name__ == "__main__":

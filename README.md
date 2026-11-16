@@ -256,6 +256,39 @@ The smoke command prints request/frame/generation identifiers, status, dimension
 
 **November 15, 2026 update:** The CUDA worker smoke and repeated synthetic requests passed on the RTX 4050. Results are restored to source size with a conservative generated-region mask; the preview remains a snapshot. Model load and one synthetic warm-up occur once per process. Total latency includes snapshot copying and parent validation; adapter time covers preprocessing through model-output conversion. See [the test report](docs/TEST_REPORT.md). Live participant quality and human review remain pending.
 
+### Boundary calibration and stability comparison (Task 3.4)
+
+The reconstruction controller now requests the protected outward feather band along with the opaque target. Accepted generated pixels blend with the current source through that alpha, while the interior remains fully replaced. Missing generated support retains cover. Reconstruction status accounts for the whole effect, including the feather band. Existing accepted pixels remain fixed on overlap.
+
+Run the explicit local capture tool after obtaining consent from everyone visible:
+
+```powershell
+& .\.venv-repro\Scripts\python.exe -m scripts.boundary_calibration capture --index 0 --width 640 --height 480
+```
+
+The preview labels tracked IDs. Use **[ / ]** to select the intended pair and press **c** to start a 12-second recording sampled at up to 10 accepted frames per second. Keep the camera fixed, hold the pose briefly, move slightly, expose narrow gaps, and separate. Include a consenting bystander and background lines, textures, and shadows where possible. Selected identities must be reliable to begin. Uncertain identities and unavailable bystander silhouettes still suppress the effect during replay. Press **q** to exit early and retain the partial recording.
+
+Sources are lossless PNGs, masks are float32 NumPy archives, and frame/track metadata is in a versioned `session.json` under ignored `outputs/task34/`. Saving begins only after **c**. The tool prints the session path. Participant media and generated comparisons stay private on this PC for your local review. Manual calibration activation is labeled explicitly; it does not establish hug detection accuracy.
+
+Use the printed session directory for each stage. Replay uses the same recorded observations and at most 20 uniformly sampled source frames, with a 15-minute limit per invocation:
+
+```powershell
+& .\.venv-repro\Scripts\python.exe -m scripts.boundary_calibration replay --session outputs/task34/SESSION --stage dilation
+& .\.venv-repro\Scripts\python.exe -m scripts.boundary_calibration review --report outputs/task34/SESSION/replays/RUN/report.json
+```
+
+The dilation stage compares 1/2/3 with feather 2. In the local review, **a / d** moves between frames, **Space** toggles cover/result, **t** demonstrates the direct switch from cover after a short pause, and **1 / 2 / 3** records your selected variant. Review outlines, detail loss, narrow gaps, bystanders, joins, and synthesized scene structure. Selection records a preference; written observations are still needed to justify calibrated settings.
+
+Then compare feather 1/2/3 at the selected dilation, followed by cached versus independent per-frame generation. Substitute the selected values below and review each printed report:
+
+```powershell
+& .\.venv-repro\Scripts\python.exe -m scripts.boundary_calibration replay --session outputs/task34/SESSION --stage feather --dilation 2
+& .\.venv-repro\Scripts\python.exe -m scripts.boundary_calibration replay --session outputs/task34/SESSION --stage compare --dilation 2 --feather 2
+& .\.venv-repro\Scripts\python.exe scripts/pose_diagnostic.py --index 0 --model lite --reconstruct --dilation 2 --feather 2
+```
+
+Reports retain source indices, settings, provenance, request counts, adapter/total timing, GPU memory samples, masks, outputs, and shared generated-interior pixel changes. The first request includes cold worker/model startup; compare adapter work and request counts separately from that startup. Shared-interior differences are a stability proxy influenced by context and mask changes, with no hidden-background ground truth. Replay is offline and does not measure live latency. Repeat the selected settings at a second actual camera resolution when supported. The direct switch remains the default; a timed reveal is conditional on an observed need and successful review.
+
 ### LaMa checkpoint and inpainting experiment (Task 1.5)
 
 The Task 1.2 import probe failed on November 6, 2026 with `ModuleNotFoundError: No module named 'albumentations'`. Its `bin/predict.py` also explicitly selects CPU and imports the research prediction/training-data stack. Task 1.5 instead loads only the upstream FFC generator architecture from the pinned source checkout and the generator weights from the checkpoint. This uses the existing `.venv` packages and does not install the legacy LaMa requirements or a second OpenCV provider. The old import failure remains in the [Task 1.2 checklist evidence](docs/PHASETASK.md).
@@ -317,9 +350,9 @@ If the 512-pixel run runs out of memory, preserve its log and run one smaller re
 
 ## Documentation
 
-Task 3.4 boundary calibration is pending a consented fixed-camera session. The
-current dilation and feather radii are both provisional at 2 pixels at 640×480;
-see [the test report](docs/TEST_REPORT.md) for the planned comparison and limits.
+Task 3.4 has a local capture/replay/review tool and validity-aware reconstruction
+feathering. Participant calibration is pending; dilation and feather remain
+provisional at 2 pixels at 640×480. See [the test report](docs/TEST_REPORT.md).
 Reconstruction synthesizes hidden content. Reset the background after moving the
 camera or materially changing the scene.
 

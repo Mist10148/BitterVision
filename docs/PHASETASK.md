@@ -551,15 +551,15 @@ This task exposes integration problems before Phase 3. Full cache behavior and s
 
 ### Task 3.4 — Reduce flicker and refine boundaries
 
-- [ ] Reuse already accepted background instead of independently regenerating it on every frame.
+- [x] Reuse already accepted background instead of independently regenerating it on every frame.
 - [ ] Retain stable accepted pixels when extending the reconstructed area wherever practical; inspect joins between old and new regions.
 - [ ] Calibrate mask dilation to remove body outlines without unnecessarily erasing scene detail.
 - [ ] Calibrate boundary feathering while keeping the target interior fully replaced.
 - [ ] Test any transition between results for ghosting, body leaks, and smearing before retaining it.
-- [ ] Avoid blind averaging of moving masks or indefinite union of past target masks.
+- [x] Avoid blind averaging of moving masks or indefinite union of past target masks.
 - [ ] Compare cached output against a per-frame-generation experiment on the same short clip where feasible; record whether stability actually improves.
 - [ ] Inspect reconstructed straight lines, textures, shadows, and scene edges for visible discontinuities.
-- [ ] Record remaining fidelity limitations, including the fact that unseen content is synthesized rather than recovered.
+- [x] Record remaining fidelity limitations, including the fact that unseen content is synthesized rather than recovered.
 
 **Done when:** The team can show stable reuse in a supported scene and explain observed artifacts with evidence.
 
@@ -568,6 +568,16 @@ support reuse, overlap preservation, and current-mask behavior, but a consented
 scene is still needed to inspect joins, calibrate edges, evaluate the direct
 switch, compare per-frame generation, and document observed fidelity. Defaults
 remain provisional. See `docs/TEST_REPORT.md` for the bounded next experiment.
+
+**November 16 implementation:** Added protected positive-alpha reconstruction
+support, outward blending of validated cached pixels, alpha validation, and an
+explicit local capture/replay/review tool. Synthetic software and real CUDA
+checks verify reuse, opaque cores, fallback, stable overlaps, exact outside
+pixels, bystander protection, and current-mask behavior. Known limitations are
+documented. The preview exposed a native-close cleanup bug, now fixed with a
+regression. The operator deferred recording; participant capture/review and
+selection of calibrated radii remain pending. The six visual/comparison items stay open until actual observations
+are recorded; see the November 16 Task 3.4 report.
 
 ### Task 3.5 — Handle reset, loss, scene changes, and inference failures
 
