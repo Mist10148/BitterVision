@@ -356,6 +356,13 @@ class ReconstructionController:
         self.scene = self.pixels = self.valid = None
         self.covered = self.replacement = self.fallback = None
 
+    def invalidate(self):
+        """Discard interaction work while retaining same-scene cache pixels."""
+        self.worker.invalidate()
+        self.key = self.active = self.pending = self.result = None
+        self.blocked = self.failure = None
+        self.covered = self.replacement = self.fallback = None
+
     def _admit(self, result):
         shape = (result.request.metadata.height, result.request.metadata.width)
         mask, pixels = result.generated_mask, result.prediction

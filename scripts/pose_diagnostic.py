@@ -15,6 +15,7 @@ from types import SimpleNamespace
 try:
     from .preview import _camera_index, _error, _open_camera
     from .perception import FrameMetadata, ParticipantTracker, adapt_result
+    from .perception_worker import PerceptionWorker, PerceptionRequest
     from .hug_evidence import HugEvidenceCalculator
     from .interaction import InteractionMachine
     from .cover import apply_cover
@@ -23,6 +24,7 @@ try:
 except ImportError:
     from preview import _camera_index, _error, _open_camera
     from perception import FrameMetadata, ParticipantTracker, adapt_result
+    from perception_worker import PerceptionWorker, PerceptionRequest
     from hug_evidence import HugEvidenceCalculator
     from interaction import InteractionMachine
     from cover import apply_cover
@@ -198,7 +200,7 @@ def _build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenar
                 cv2.putText(source, _tracking_label(observation), (x, y), cv2.FONT_HERSHEY_SIMPLEX,
                             0.5, (255, 255, 255), 1, cv2.LINE_AA)
     active = f"interval={scenario[0]} expected={scenario[1]}" if scenario else "interval=none"
-    warm = f"warm-up {sequence}/{WARMUP_FRAMES}" if warmup else "timing active"
+    warm = f"warm-up (first {WARMUP_FRAMES} processed)" if warmup else "timing active"
     header = [
         f"Frame {sequence} | {width}x{height} | APP READ +{(read_ns - start_ns) / 1e9:.3f}s",
         f"poses={len(poses)} masks={len(masks)} low-vis<0.5={len(low_visibility)} | {warm}",
@@ -337,9 +339,10 @@ def _prepend_cover_panel(cv2, np, dashboard, frame, covered):
 
 
 class _Interval:
-    def __init__(self, name, expected):
+    def __init__(self, name, expected, min_sequence=0):
         self.name = name
         self.expected = expected
+        self.min_sequence = min_sequence
         self.first_sequence = None
         self.last_sequence = None
         self.first_read_ns = None
@@ -352,6 +355,8 @@ class _Interval:
         self.loop_ms = []
 
     def add(self, sequence, read_ns, pose_count, mask_count, inference_ms, loop_ms, warmup):
+        if sequence < self.min_sequence:
+            return
         if self.first_sequence is None:
             self.first_sequence = sequence
             self.first_read_ns = read_ns
@@ -402,6 +407,12 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
     snapshot_created = False
     snapshot_id = dismissed_snapshot = None
     reconstructor = None
+    perception_worker = None
+    capture_sequence = processed_count = stale_count = 0
+    scene_generation = 0
+    source_shape = None
+    last_display_read_ns = None
+    last_processed_metadata = None
     operator = operator or reconstruct
     controls = OperatorControls() if operator else None
     timing = OperatorTiming() if operator else None
@@ -419,6 +430,26 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
     last_dashboard = None
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
 
+    def invalidate_perception(clear_cache=False, retry=False):
+        nonlocal last_dashboard, last_display_read_ns
+        nonlocal snapshot_created, debug_created
+        perception_worker.invalidate(retry=retry)
+        if clear_cache:
+            reconstructor.reset()
+        else:
+            reconstructor.invalidate()
+        tracker.reset()
+        evidence_calculator.reset()
+        interaction_machine.reset()
+        timing.clear_pending()
+        last_dashboard = last_display_read_ns = None
+        if snapshot_created:
+            cv2.destroyWindow(snapshot_window)
+            snapshot_created = False
+        if debug_created:
+            cv2.destroyWindow(debug_window)
+            debug_created = False
+
     try:
         if not model_path.is_file():
             raise FileNotFoundError(
@@ -432,7 +463,10 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
             "delegate=CPU mode=VIDEO num_poses=3 segmentation_masks=True "
             "confidence=(0.5,0.5,0.5)"
         )
-        landmarker = _make_landmarker(mp, model_path)
+        if reconstruct:
+            perception_worker = PerceptionWorker(model_path)
+        else:
+            landmarker = _make_landmarker(mp, model_path)
         capture = _open_camera(cv2, index)
         if capture is None:
             return 1
@@ -461,6 +495,8 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                 if controls.apply_pending():
                     evidence_calculator = HugEvidenceCalculator(controls.preset.evidence_config())
                     pending_reset = True
+                    if reconstruct:
+                        invalidate_perception()
                 if pending_reset:
                     timing.clear_pending()
             try:
@@ -475,113 +511,144 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                 status = 1
                 break
 
-            sequence += 1
-            timestamp_ms = _timestamp_ms(read_ns, start_ns, previous_timestamp_ms)
-            previous_timestamp_ms = timestamp_ms
-            rgb = _bgr_to_rgb(frame, cv2, np)
-            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-            inference_start_ns = clock_ns()
-            result = landmarker.detect_for_video(mp_image, timestamp_ms)
-            inference_end_ns = clock_ns()
-            inference_ms = (inference_end_ns - inference_start_ns) / 1_000_000
-            # Provisional application-read age guard; this does not measure sensor latency.
-            if reconstruct and (inference_end_ns < read_ns or inference_end_ns - read_ns > 1_000_000_000):
-                reconstructor.worker.invalidate()
-                reconstructor.key = reconstructor.active = reconstructor.pending = reconstructor.result = None
-                tracker.reset()
-                evidence_calculator.reset()
-                interaction_machine.reset()
-                timing.clear_pending()
-                if snapshot_created:
-                    cv2.destroyWindow(snapshot_window)
-                    snapshot_created = False
-                if debug_created:
-                    cv2.destroyWindow(debug_window)
-                    debug_created = False
-                stale = np.zeros((180, 960, 3), dtype=np.uint8)
-                cv2.putText(stale, "STALE PERCEPTION - waiting for fresh aligned frame", (15, 60),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, (90, 220, 255), 1, cv2.LINE_AA)
-                cv2.putText(stale, "d mode | r reset | q / Esc exit", (15, 110),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, (240, 240, 240), 1, cv2.LINE_AA)
-                cv2.imshow(window, stale)
-                key = cv2.waitKey(1) & 0xFF
-                if key == ord("d"):
-                    interaction_enabled = not interaction_enabled
-                elif key == ord("r"):
-                    reconstructor.reset()
-                    pending_reset = True
-                try:
-                    visible = cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) >= 1
-                except cv2.error:
-                    visible = False
-                if not visible:
-                    window_created = False
-                if key in (ord("q"), 27) or not visible:
-                    break
-                continue
-            pose_count = len(getattr(result, "pose_landmarks", None) or [])
-            mask_count = len(getattr(result, "segmentation_masks", None) or [])
-            warmup = sequence <= WARMUP_FRAMES
-            scenario = (active_interval.name, active_interval.expected) if active_interval else None
-            tracked = None
-            if tracker is not None:
-                height, width = frame.shape[:2]
-                metadata = FrameMetadata(sequence, read_ns / 1e9, width, height)
-                tracked = tracker.update(adapt_result(metadata, result))
-            show_diagnostic = not operator or controls.debug
-            dashboard = (_build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenario, warmup, tracked)
-                         if show_diagnostic else None)
-            if evidence_calculator is not None:
-                evidence = evidence_calculator.update(tracked)
-                if show_diagnostic:
-                    dashboard = _append_evidence_panel(cv2, np, dashboard, evidence, tracked)
-                if interaction_machine is not None:
-                    interaction_result = interaction_machine.update(
-                        tracked, evidence, enabled=interaction_enabled, reset=pending_reset)
-                    if operator:
-                        timing.observe(interaction_result, clock_ns() / 1e9)
-                    pending_reset = False
+            capture_sequence += 1
+            ready = True
+            adapted = None
+            if reconstruct:
+                shape = frame.shape[:2]
+                if source_shape is not None and shape != source_shape:
+                    scene_generation += 1
+                    invalidate_perception(clear_cache=True)
+                source_shape = shape
+                height, width = shape
+                metadata = FrameMetadata(capture_sequence, read_ns / 1e9, width, height, scene_generation)
+                perception_worker.submit(PerceptionRequest(metadata, read_ns, frame))
+                completion = perception_worker.poll()
+                now_ns = clock_ns()
+                ready = False
+                if completion is not None and completion.error is None:
+                    request = completion.request
+                    m = request.metadata
+                    ordered = (last_processed_metadata is None or (
+                        m.frame_id > last_processed_metadata.frame_id and m.timestamp > last_processed_metadata.timestamp))
+                    aligned = (m.scene_generation == scene_generation
+                               and (m.height, m.width) == source_shape
+                               and completion.perception.metadata == m)
+                    fresh = request.read_ns <= completion.completed_ns <= now_ns and now_ns - request.read_ns <= 1_000_000_000
+                    if ordered and aligned and fresh:
+                        frame, read_ns, sequence = request.frame, request.read_ns, m.frame_id
+                        adapted = completion.perception
+                        result = None
+                        inference_ms = completion.inference_ms
+                        last_processed_metadata = m
+                        ready = True
+                    else:
+                        stale_count += 1
+                        invalidate_perception()
+                if (not ready and last_display_read_ns is not None
+                        and now_ns - last_display_read_ns > 1_000_000_000):
+                    stale_count += 1
+                    invalidate_perception()
+                if completion is not None and completion.error:
+                    print(f"PERCEPTION UNAVAILABLE: {completion.error}", file=sys.stderr)
+                    invalidate_perception()
+                if not ready:
+                    dashboard = last_dashboard.copy() if last_dashboard is not None else np.zeros((180, 1100, 3), np.uint8)
+                    if last_dashboard is None:
+                        message = "WAITING FOR FRESH ALIGNED PERCEPTION"
+                        if perception_worker.error:
+                            message = "PERCEPTION UNAVAILABLE - press r to retry"
+                        elif stale_count:
+                            message = "STALE PERCEPTION - waiting for aligned frame"
+                        cv2.putText(dashboard, message, (15, 60), cv2.FONT_HERSHEY_SIMPLEX,
+                                    0.65, (90, 220, 255), 1, cv2.LINE_AA)
+                        cv2.putText(dashboard, f"Single Defense Mode {'ON' if interaction_enabled else 'OFF'}", (15, 85),
+                                    cv2.FONT_HERSHEY_SIMPLEX, 0.55, (240, 240, 240), 1, cv2.LINE_AA)
+                        cv2.putText(dashboard, "d mode | r reset | [ / ] sensitivity | q / Esc exit", (15, 110),
+                                    cv2.FONT_HERSHEY_SIMPLEX, 0.55, (240, 240, 240), 1, cv2.LINE_AA)
+            else:
+                sequence = capture_sequence
+                timestamp_ms = _timestamp_ms(read_ns, start_ns, previous_timestamp_ms)
+                previous_timestamp_ms = timestamp_ms
+                rgb = _bgr_to_rgb(frame, cv2, np)
+                mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+                inference_start_ns = clock_ns()
+                result = landmarker.detect_for_video(mp_image, timestamp_ms)
+                inference_end_ns = clock_ns()
+                inference_ms = (inference_end_ns - inference_start_ns) / 1_000_000
+            if ready:
+                processed_count += 1
+                pose_count = len(adapted.observations) if adapted is not None else len(getattr(result, "pose_landmarks", None) or [])
+                mask_count = sum(o.mask is not None for o in adapted.observations) if adapted is not None else len(getattr(result, "segmentation_masks", None) or [])
+                warmup = processed_count <= WARMUP_FRAMES
+                scenario = (active_interval.name, active_interval.expected) if active_interval else None
+                tracked = None
+                if tracker is not None:
+                    height, width = frame.shape[:2]
+                    metadata = FrameMetadata(sequence, read_ns / 1e9, width, height, scene_generation)
+                    tracked = tracker.update(adapted if adapted is not None else adapt_result(metadata, result))
+                show_diagnostic = not operator or controls.debug
+                dashboard = (_build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenario, warmup, tracked)
+                             if show_diagnostic else None)
+                if evidence_calculator is not None:
+                    evidence = evidence_calculator.update(tracked)
                     if show_diagnostic:
-                        dashboard = _append_interaction_panel(cv2, np, dashboard, interaction_result, tracked)
-                    if cover:
-                        covered = apply_cover(frame, tracked.metadata, tracked, interaction_result)
-                        if not operator:
-                            dashboard = _prepend_cover_panel(cv2, np, dashboard, frame, covered)
-                    event = interaction_result.confirmation_event
-                    if event is not None:
-                        print(f"CONFIRMATION pair={event.pair[0]}/{event.pair[1]} frame={event.metadata.frame_id} "
-                              f"app_read=+{event.metadata.timestamp - start_ns / 1e9:.3f}s "
-                              f"generation={event.interaction_generation}")
-            if operator:
-                if controls.debug:
-                    if not debug_created:
-                        cv2.namedWindow(debug_window, cv2.WINDOW_AUTOSIZE)
-                        debug_created = True
-                    cv2.imshow(debug_window, _fit_dashboard(cv2, dashboard))
-                elif debug_created:
-                    cv2.destroyWindow(debug_window)
-                    debug_created = False
-                if reconstructor is not None:
-                    snapshot = reconstructor.update(frame, tracked, interaction_result, covered)
-                    available = snapshot is not None and snapshot.error is None
-                    new_id = snapshot.request.request_id if available else None
-                    if snapshot_created and new_id != snapshot_id:
-                        cv2.destroyWindow(snapshot_window)
-                        snapshot_created = False
-                    if available and new_id != dismissed_snapshot:
-                        if not snapshot_created:
-                            cv2.namedWindow(snapshot_window, cv2.WINDOW_AUTOSIZE)
-                            snapshot_created = True
-                            snapshot_id = new_id
-                            print(f"RECONSTRUCTION snapshot-ready request={new_id} frame={snapshot.request.metadata.frame_id} "
-                                  f"scene={snapshot.request.metadata.scene_generation} interaction={snapshot.request.interaction_generation} "
-                                  f"total_ms={snapshot.elapsed_ms:.1f} adapter_ms={snapshot.adapter_ms:.1f}")
-                        cv2.imshow(snapshot_window, render_snapshot(snapshot))
-                    dashboard = render_operator(frame, tracked, interaction_result, reconstructor.covered, controls, timing,
-                                                reconstruction=reconstructor.status)
-                else:
-                    dashboard = render_operator(frame, tracked, interaction_result, covered, controls, timing)
-            cv2.imshow(window, dashboard if operator else _fit_dashboard(cv2, dashboard))
+                        dashboard = _append_evidence_panel(cv2, np, dashboard, evidence, tracked)
+                    if interaction_machine is not None:
+                        interaction_result = interaction_machine.update(
+                            tracked, evidence, enabled=interaction_enabled, reset=pending_reset)
+                        if operator:
+                            timing.observe(interaction_result, clock_ns() / 1e9)
+                        pending_reset = False
+                        if show_diagnostic:
+                            dashboard = _append_interaction_panel(cv2, np, dashboard, interaction_result, tracked)
+                        if cover:
+                            covered = apply_cover(frame, tracked.metadata, tracked, interaction_result)
+                            if not operator:
+                                dashboard = _prepend_cover_panel(cv2, np, dashboard, frame, covered)
+                        event = interaction_result.confirmation_event
+                        if event is not None:
+                            print(f"CONFIRMATION pair={event.pair[0]}/{event.pair[1]} frame={event.metadata.frame_id} "
+                                  f"app_read=+{event.metadata.timestamp - start_ns / 1e9:.3f}s "
+                                  f"generation={event.interaction_generation}")
+                if operator:
+                    if controls.debug:
+                        if not debug_created:
+                            cv2.namedWindow(debug_window, cv2.WINDOW_AUTOSIZE)
+                            debug_created = True
+                        cv2.imshow(debug_window, _fit_dashboard(cv2, dashboard))
+                    elif debug_created:
+                        cv2.destroyWindow(debug_window)
+                        debug_created = False
+                    if reconstructor is not None:
+                        snapshot = reconstructor.update(frame, tracked, interaction_result, covered)
+                        available = snapshot is not None and snapshot.error is None
+                        new_id = snapshot.request.request_id if available else None
+                        if snapshot_created and new_id != snapshot_id:
+                            cv2.destroyWindow(snapshot_window)
+                            snapshot_created = False
+                        if available and new_id != dismissed_snapshot:
+                            if not snapshot_created:
+                                cv2.namedWindow(snapshot_window, cv2.WINDOW_AUTOSIZE)
+                                snapshot_created = True
+                                snapshot_id = new_id
+                                print(f"RECONSTRUCTION snapshot-ready request={new_id} frame={snapshot.request.metadata.frame_id} "
+                                      f"scene={snapshot.request.metadata.scene_generation} interaction={snapshot.request.interaction_generation} "
+                                      f"total_ms={snapshot.elapsed_ms:.1f} adapter_ms={snapshot.adapter_ms:.1f}")
+                            cv2.imshow(snapshot_window, render_snapshot(snapshot))
+                        dashboard = render_operator(frame, tracked, interaction_result, reconstructor.covered, controls, timing,
+                                                    reconstruction=reconstructor.status)
+                    else:
+                        dashboard = render_operator(frame, tracked, interaction_result, covered, controls, timing)
+            display_dashboard = dashboard
+            if reconstruct:
+                display_dashboard = np.vstack((dashboard, np.full((24, dashboard.shape[1], 3), 24, np.uint8)))
+                label = (f"Captured {capture_sequence} | processed {processed_count} | "
+                         f"pending replaced {perception_worker.replaced} | stale {stale_count} | "
+                         f"worker discarded {perception_worker.discarded}")
+                cv2.putText(display_dashboard, label, (14, display_dashboard.shape[0] - 6), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.45, (240, 240, 240), 1, cv2.LINE_AA)
+            cv2.imshow(window, display_dashboard if operator else _fit_dashboard(cv2, dashboard))
             key = cv2.waitKey(1) & 0xFF
             if operator:
                 # HighGUI backends may return -1 or raise after a native close.
@@ -611,34 +678,40 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                 window_visible = cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) >= 1
             submitted_ns = clock_ns()
             loop_ms = (submitted_ns - loop_start_ns) / 1_000_000
-            if operator:
-                timing.submit(sequence, read_ns / 1e9, submitted_ns / 1e9, covered)
-            last_dashboard = dashboard
+            if ready:
+                if operator:
+                    timing.submit(sequence, read_ns / 1e9, submitted_ns / 1e9, covered)
+                last_dashboard = dashboard
+                last_display_read_ns = read_ns
 
-            if active_interval:
+            if active_interval and ready:
                 active_interval.add(sequence, read_ns, pose_count, mask_count, inference_ms, loop_ms, warmup)
             if key in SCENARIOS:
                 if active_interval and active_interval.name != SCENARIOS[key][0]:
                     active_interval.report(start_ns)
                     active_interval = None
                 if active_interval is None:
-                    active_interval = _Interval(*SCENARIOS[key])
+                    active_interval = _Interval(*SCENARIOS[key], min_sequence=capture_sequence + 1 if reconstruct else 0)
                     print(f"Started {active_interval.name} interval; first sample is the next frame.")
             elif key == ord("0") and active_interval:
                 active_interval.report(start_ns)
                 active_interval = None
             elif key == ord("s"):
-                if save_stills:
-                    _save_still(cv2, last_dashboard, sequence, run_id)
-                else:
+                if not save_stills:
                     print("Still not saved: restart with --save-stills after obtaining consent from everyone visible.")
+                elif last_dashboard is None:
+                    print("Still not saved: waiting for a fresh aligned comparison.")
+                else:
+                    _save_still(cv2, display_dashboard, sequence, run_id)
             elif interaction_machine is not None and key in (ord("d"), ord("r")):
                 if key == ord("d"):
                     interaction_enabled = not interaction_enabled
                 else:
                     pending_reset = True
                     if reconstructor is not None:
-                        reconstructor.reset()
+                        scene_generation += 1
+                if reconstruct:
+                    invalidate_perception(clear_cache=key == ord("r"), retry=key == ord("r"))
                 evidence_calculator.reset()
 
             if operator:
@@ -688,6 +761,13 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
             if warning:
                 print(f"Warning: {warning}", file=sys.stderr)
                 status = 1
+        if perception_worker is not None:
+            warning = perception_worker.close()
+            print(f"Perception summary: captured={capture_sequence} processed={processed_count} "
+                  f"pending_replaced={perception_worker.replaced} stale={stale_count} worker_discarded={perception_worker.discarded}")
+            if warning:
+                print(f"Warning: {warning}", file=sys.stderr)
+                status = 1
         if landmarker is not None:
             try:
                 landmarker.close()
@@ -695,7 +775,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                 print(f"Warning: could not close pose model: {exc}", file=sys.stderr)
                 status = 1
         if sequence:
-            print(f"Diagnostic summary: frames={sequence}; first {WARMUP_FRAMES} flagged as warm-up.")
+            print(f"Diagnostic summary: captured={capture_sequence} processed={processed_count}; first {WARMUP_FRAMES} processed frames flagged as warm-up.")
         if operator:
             print(timing.summary())
     return status
@@ -711,7 +791,7 @@ def main(argv=None):
     parser.add_argument("--interaction", action="store_true", help="show timed hug states (enables tracking/evidence; d toggles, r resets)")
     parser.add_argument("--cover", action="store_true", help="cover the confirmed pair (enables tracking/evidence/interaction; d toggles, r resets)")
     parser.add_argument("--operator", action="store_true", help="operator comparison, controls and timing (enables the full cover pipeline)")
-    parser.add_argument("--reconstruct", action="store_true", help="asynchronous CUDA snapshot reconstruction (enables operator; r retries)")
+    parser.add_argument("--reconstruct", action="store_true", help="asynchronous perception and cached CUDA reconstruction (enables operator; r retries)")
     args = parser.parse_args(argv)
     try:
         import cv2

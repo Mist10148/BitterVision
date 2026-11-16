@@ -18,6 +18,8 @@ from scripts.interaction import InteractionState
 from scripts.cover import apply_cover
 from scripts.operator_ui import OperatorControls, OperatorTiming, render_operator
 from scripts.perception import FrameMetadata
+from scripts.perception import adapt_result
+from scripts.perception_worker import PerceptionResult
 from scripts.reconstruction import (LamaEngine, ReconstructionConfig, ReconstructionController,
     ReconstructionRequest, ReconstructionResult, ReconstructionStatus, ReconstructionWorker,
     _validate_payload, render_snapshot)
@@ -659,6 +661,31 @@ class ControllerTest(unittest.TestCase):
             self.update(interaction=replace(self.interaction, metadata=replace(self.tracking.metadata, frame_id=2)))
 
 
+class ImmediatePerception:
+    """Deterministic worker boundary for diagnostic composition tests."""
+
+    def __init__(self, model):
+        self.model = model
+        self.pending = None
+        self.error = None
+        self.replaced = self.discarded = 0
+
+    def submit(self, request):
+        self.pending = request
+        return True
+
+    def poll(self):
+        request, self.pending = self.pending, None
+        result = self.model.detect_for_video(None, request.read_ns // 1_000_000)
+        return PerceptionResult(request, adapt_result(request.metadata, result), 1.0, request.read_ns)
+
+    def invalidate(self, **kwargs):
+        self.pending = None
+
+    def close(self):
+        self.model.close()
+
+
 class DiagnosticTest(unittest.TestCase):
     def test_cli_enables_reconstruction_without_saving(self):
         with patch.dict("sys.modules", {"mediapipe": Mock()}), patch(
@@ -670,9 +697,12 @@ class DiagnosticTest(unittest.TestCase):
     def test_stale_perception_is_discarded_before_tracking(self):
         with ExitStack() as stack:
             worker, model, capture = Mock(), Mock(), Mock()
+            model.detect_for_video.return_value = types.SimpleNamespace(pose_landmarks=[], segmentation_masks=[])
             worker.close.return_value = None
             controller = ReconstructionController(worker)
             stack.enter_context(patch("scripts.pose_diagnostic.ReconstructionController", return_value=controller))
+            perception = ImmediatePerception(model)
+            stack.enter_context(patch("scripts.pose_diagnostic.PerceptionWorker", return_value=perception))
             tracker = stack.enter_context(patch("scripts.pose_diagnostic.ParticipantTracker")).return_value
             capture.read.return_value = (True, np.full((64, 80, 3), 123, np.uint8))
             for name, value in (("_sha256", "checksum"), ("_make_landmarker", model), ("_open_camera", capture)):
@@ -685,12 +715,12 @@ class DiagnosticTest(unittest.TestCase):
             stack.enter_context(patch.object(cv2, "getWindowProperty", return_value=1))
             stack.enter_context(patch("sys.stdout", new_callable=io.StringIO))
             counter = iter(range(100))
-            clock = lambda: next(counter) * 600_000_000
+            clock = lambda: next(counter) * 1_100_000_000
             mp_stub = types.SimpleNamespace(Image=lambda **kw: kw, ImageFormat=types.SimpleNamespace(SRGB="rgb"))
             self.assertEqual(run_diagnostic(0, "full", False, cv2, mp_stub, np, clock_ns=clock, reconstruct=True), 0)
             tracker.update.assert_not_called()
             worker.invalidate.assert_called_once()
-            self.assertEqual(shown.call_args.args[1].shape, (180, 960, 3))
+            self.assertEqual(shown.call_args.args[1].shape, (204, 1100, 3))
             worker.close.assert_called_once()
 
     def test_mocked_pipeline_preview_dismissal_invalidation_and_cleanup(self):
@@ -703,6 +733,7 @@ class DiagnosticTest(unittest.TestCase):
             controller = ReconstructionController(worker)
             stack.enter_context(patch("scripts.pose_diagnostic.ReconstructionController", return_value=controller))
             model, capture = Mock(), Mock()
+            stack.enter_context(patch("scripts.pose_diagnostic.PerceptionWorker", return_value=ImmediatePerception(model)))
             pose = synthetic_pose_result()
             pose.segmentation_masks = [rectangle(), rectangle(280)]
             model.detect_for_video.return_value = pose
@@ -729,7 +760,7 @@ class DiagnosticTest(unittest.TestCase):
             stack.enter_context(patch.object(cv2, "waitKey", side_effect=wait))
             stack.enter_context(patch.object(cv2, "getWindowProperty", side_effect=lambda name, prop: -1 if "snapshot" in name else 1))
             counter = iter(range(10000))
-            clock = lambda: 1_000_000_000 + next(counter) * 16_666_667
+            clock = lambda: 1_000_000_000 + next(counter) * 25_000_000
             mp_stub = types.SimpleNamespace(Image=lambda **kw: kw, ImageFormat=types.SimpleNamespace(SRGB="rgb"))
             self.assertEqual(run_diagnostic(0, "full", False, cv2, mp_stub, np, clock_ns=clock, reconstruct=True), 0)
             self.assertEqual(capture.read.call_count, 27)

@@ -535,7 +535,7 @@ This task exposes integration problems before Phase 3. Full cache behavior and s
 - [x] Composite available cached background only inside the current valid-replacement region.
 - [x] Keep opaque visual cover in the current fallback region while inference is unavailable or pending.
 - [x] Preserve live pixels and visible non-target people outside the selected effect.
-- [ ] Keep the original and filtered preview aligned to the same source frame while perception is asynchronous.
+- [x] Keep the original and filtered preview aligned to the same source frame while perception is asynchronous.
 - [x] Reject perception results too stale to use safely; prefer the aligned baseline over painting arbitrary old masks onto newer frames.
 - [x] When new target areas need reconstruction, retain only the newest useful pending request and avoid duplicate queued work.
 - [x] Accept a result only if its scene/interaction still matches the current state; otherwise discard it.
@@ -546,6 +546,8 @@ This task exposes integration problems before Phase 3. Full cache behavior and s
 **Done when:** The output transitions from cover to valid generated content without freezing unrelated scene regions or accepting obsolete results.
 
 **November 15 Task 3.3 update:** Eight items have software and synthetic/CUDA evidence. Asynchronous-perception alignment remains open because the supported path is synchronous. The movement trial remains open until an operator and consenting participants run the README diagnostic and record the requested observations; recording stays off without consent. The age limit is provisional and human review remains outstanding. See `docs/TEST_REPORT.md`.
+
+**November 16 Task 3.3 update:** Asynchronous perception is implemented for `--reconstruct`, with bounded work, original-source pairing, epoch/order/age rejection, active controls, counters, and worker cleanup. Nine items now have software evidence, including 170 passing tests and real MediaPipe worker/CUDA controller checks. A live camera run processed 778 of 851 captured frames with zero stale frames and clean exit. No scenario intervals, confirmations, or reconstruction requests were logged; the operator ended live testing for now. The participant movement trial remains open. Its observations are required for full Task 3.3 completion. Live app-read-to-submit p95 was 396.88 ms over the last 120 samples, above the provisional PRD target; performance work remains Task 3.6. See the November 16 Task 3.3 test report.
 
 ### Task 3.4 — Reduce flicker and refine boundaries
 

@@ -104,6 +104,13 @@ class PoseDiagnosticDisplayTest(unittest.TestCase):
         self.assertIn("inference_ms[n=2 p50=25.00 p95=30.00", report)
         self.assertIn("diagnostic_loop_ms[n=2 p50=55.00 p95=60.00", report)
 
+        marked = _Interval("hugging", 2, min_sequence=10)
+        marked.add(9, 3_000_000_000, 2, 2, 20.0, 30.0, False)
+        self.assertEqual(marked.samples, 0)
+        marked.add(10, 3_100_000_000, 2, 2, 20.0, 30.0, False)
+        self.assertEqual(marked.samples, 1)
+        self.assertEqual(marked.first_sequence, 10)
+
 
 if __name__ == "__main__":
     unittest.main()

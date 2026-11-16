@@ -535,3 +535,35 @@ Array assertions verified generated support stayed within each request mask, sou
 A follow-up strengthened the real CUDA reset check by waiting for worker status `running` before resetting. It passed with the same cache-growth counts and clean shutdown. Accepted total/adapter samples were 8,125.0/72.096, 94.0/64.874, 94.0/68.802, and 94.0/65.918 ms, with one 5,719.0 ms load and 375.0 ms warm-up. The final machine-readable record is `outputs/task31-verification/cuda-cache.json`; the driver is `cuda_cache_check.py` in that directory.
 
 PyTorch emitted an optional Triton FLOP-counting warning, and MediaPipe emitted feedback-manager notices. All listed checks exited successfully. Live participant output, static-scene calibration, visual quality, and human review remain pending under their existing task items.
+
+## Task 3.3 — asynchronous perception integration — November 16, 2026
+
+The reconstruction entry point now runs MediaPipe perception and CUDA reconstruction in separate spawned processes. Each worker has one active request, one replaceable newest pending request, and one completion. The main thread continues capture and UI event handling. Accepted perception retains an owned original source frame and metadata, which are used together through tracking, cover, reconstruction scheduling, and both preview panels.
+
+A 1,000 ms provisional application-read age limit is enforced when a result is consumed and when a held comparison expires. Results with duplicate/out-of-order metadata or mismatched scene/dimensions are rejected before tracking. Controls invalidate pre-control perception and reconstruction work immediately. Reset advances scene generation and clears cache; mode and sensitivity changes retain same-scene accepted cache. Errors are visible and require reset to retry. Redraws contribute no new processed-frame or timing samples. Scenario intervals exclude queued frames captured before the scenario key.
+
+### Software and real-model evidence
+
+Used `.venv-repro` with the verified Task 3.1 runtime pins. No packages or dependency files changed. No webcam or participant trial was performed during the software checks below. Synthetic model checks use empty-color frames and constructed masks, providing no evidence of participant detection quality.
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Initial full regression | PASSED | 169 tests in 38.899 seconds. |
+| Final full regression | PASSED | 170 tests in 36.557 seconds, including wrong-scene rejection and the held-comparison display changes. |
+| Expanded focused regression | PASSED | 20 tests in 4.588 seconds, including asynchronous UI, existing diagnostic, and reconstruction diagnostic checks. |
+| Final affected-path checks | PASSED | 36 worker, diagnostic, and operator tests in 7.749 seconds after the scenario-boundary and waiting-screen refinements. Compilation and whitespace checks passed. |
+| Worker bounds/lifecycle | PASSED | Spawned synthetic engines verify source ownership, strict ordering, newest-pending replacement, obsolete-epoch rejection, model/invalid-output failures, explicit retry, process-start failure, timeout, and blocked shutdown. |
+| Frame pairing and controls | PASSED | Delayed source markers remain paired with tracking/interaction/cover metadata; UI redraws continue between results. Mode, reset, and sensitivity changes invalidate work. Duplicate and wrong-scene completions never reach tracking. Stale observations and expired held comparisons show the neutral screen. |
+| Real MediaPipe process | PASSED | Three 641×479 synthetic sources returned aligned metadata and exact owned source pixels. Inference/observed request ages were 32.643/4,586.942, 17.552/33.606, and 16.814/37.614 ms. The cold request exceeds the freshness limit and would be rejected by the live UI; resident sources are processed normally. Cleanup returned no warning. |
+| Real CUDA cache/controller | PASSED | Accepted source-sized results grew validity 21,301 → 32,041 → 42,781 pixels. Reset while worker status was running rejected old work, then fresh work repopulated 21,301 pixels. Existing overlap pixels, exact pixels outside the effect, and opaque fallback were asserted. Cleanup returned no warning. |
+| Diagnostic entry points and dependency consistency | PASSED | Script/module help exited 0; pip check found no broken requirements. |
+
+The real CUDA controller run's accepted total/adapter times were 12,907.0/111.519, 157.0/106.880, 141.0/94.699, and 188.0/158.626 ms. These are individual synthetic samples on the existing RTX 4050 environment, collected while other software checks were running. They do not establish integrated hardware performance targets. MediaPipe feedback-manager notices and PyTorch's optional Triton FLOP-counting warning did not prevent successful checks.
+
+The new worker and UI regressions are in `tests/test_perception_worker.py`. Existing reconstruction diagnostic tests now inject the asynchronous boundary explicitly. Local verification scripts and logs are under ignored `outputs/task33-verification/`; the reusable synthetic CUDA controller driver remains under `outputs/task31-verification/`.
+
+### Live participant completion
+
+An operator-led camera session ran through the normal script entry point with camera index 0, DirectShow, Lite, and `--reconstruct`. Recording and still saving were disabled. The app exited cleanly with 851 captured frames, 778 accepted processed frames, 57 replaced pending frames, zero stale frames/comparisons, and 15 worker-discarded completions. There was no cleanup warning or application error. The last 120 application-read-to-submit samples had latest 285.55 ms and p95 396.88 ms. This p95 exceeds the provisional 250 ms PRD target; integrated performance tuning remains Task 3.6. These application timestamps exclude sensor buffering and physical screen latency.
+
+No scenario intervals, hug confirmations, or reconstruction requests were logged in that session. The operator supplied no qualitative scenario observations and explicitly ended live testing for now. The remaining Task 3.3 participant-trial checkbox stays open until a session verifies slight movement during a hug, cached/unreconstructed overlap, separation, a new interaction elsewhere, bystander preservation, and status transitions. The camera is released. Text logs remain under ignored `outputs/task33-verification/live.stdout.log` and `live.stderr.log`; no participant images or video were saved. The README describes the remaining scenario keys and frame/time notes. Human review and calibration remain pending.
