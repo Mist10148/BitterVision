@@ -79,6 +79,11 @@ class ExitEngine:
         os._exit(7)
 
 
+class OutOfMemoryEngine:
+    def __call__(self, req, config):
+        raise torch.cuda.OutOfMemoryError('synthetic out-of-memory failure')
+
+
 class EventEngine:
     def __init__(self, started, release):
         self.started, self.release = started, release
@@ -105,7 +110,7 @@ class WarmEngine:
         return payload(req, config)
 
 
-def wait_result(worker, timeout=10):
+def wait_result(worker, timeout=30):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         result = worker.poll()
@@ -338,13 +343,16 @@ class WorkerTest(unittest.TestCase):
     def test_timeout_and_shutdown_of_blocked_process(self):
         ctx = mp.get_context("spawn")
         started, release = ctx.Event(), ctx.Event()
-        worker = self.worker(config=ReconstructionConfig(timeout=.05),
+        worker = self.worker(config=ReconstructionConfig(timeout=60),
                              engine_factory=partial(EventEngine, started, release))
         req = request()
         worker.invalidate(req.key)
         worker.submit(req)
+        self.assertTrue(started.wait(30))
+        worker.config = ReconstructionConfig(timeout=.05)
         self.assertIn("TimeoutError", wait_result(worker).error)
         worker.close()
+        started, release = ctx.Event(), ctx.Event()
         worker = self.worker(engine_factory=partial(EventEngine, started, release))
         worker.invalidate(req.key)
         worker.submit(req)
@@ -353,6 +361,34 @@ class WorkerTest(unittest.TestCase):
         self.assertIsNone(worker.close())
         self.assertLess(time.monotonic() - before, 2.1)
         self.assertFalse(worker.submit(request(2)))
+
+    def test_oom_latches_across_scene_changes_until_explicit_retry(self):
+        worker = self.worker(engine_factory=OutOfMemoryEngine)
+        source = request()
+        worker.invalidate(source.key)
+        worker.submit(source)
+        self.assertIn('OutOfMemoryError', wait_result(worker).error)
+        changed = replace(request(2, 2), metadata=replace(source.metadata, scene_generation=1))
+        worker.reset(retry=False)
+        worker.invalidate(changed.key)
+        self.assertFalse(worker.submit(changed))
+        worker._factory = SyntheticEngine
+        worker.reset()
+        worker.invalidate(changed.key)
+        self.assertTrue(worker.submit(changed))
+        self.assertIsNone(wait_result(worker).error)
+
+    def test_process_start_failure_returns_error_and_can_retry(self):
+        worker = self.worker(engine_factory=SyntheticEngine)
+        source = request()
+        worker.invalidate(source.key)
+        with patch('multiprocessing.context.SpawnProcess.start', side_effect=OSError('synthetic start failure')):
+            worker.submit(source)
+            self.assertIn('synthetic start failure', wait_result(worker).error)
+        worker.reset()
+        worker.invalidate(source.key)
+        worker.submit(request(2))
+        self.assertIsNone(wait_result(worker).error)
 
 
 class ControllerTest(unittest.TestCase):
@@ -647,6 +683,23 @@ class ControllerTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.update(cover=replace(self.cover, alpha=alpha))
                 np.testing.assert_array_equal(self.controller.valid, before)
+
+    def test_lighting_and_moving_background_need_explicit_cache_reset(self):
+        self.update()
+        self.controller.valid[:] = True
+        self.controller.pixels[:] = 70
+        changed = np.full_like(self.frame, 180)
+        changed[:20, :20] = (20, 80, 220)
+        current = apply_cover(changed, self.tracking.metadata, self.tracking, self.interaction)
+        self.controller.update(changed, self.tracking, self.interaction, current)
+        outside = current.alpha == 0
+        np.testing.assert_array_equal(self.controller.covered.frame[outside], changed[outside])
+        self.assertTrue(np.all(self.controller.covered.frame[current.target_mask] == 70))
+        self.controller.reset(retry=False)
+        self.controller.update(changed, self.tracking, self.interaction, current)
+        self.assertFalse(self.controller.valid.any())
+        self.assertTrue(np.all(self.controller.covered.frame[current.target_mask] == 0))
+        np.testing.assert_array_equal(self.controller.covered.frame[outside], changed[outside])
 
     def test_thin_unsupported_need_does_not_retry(self):
         mask = np.zeros_like(self.cover.target_mask)

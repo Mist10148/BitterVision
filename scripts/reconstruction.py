@@ -17,9 +17,11 @@ import numpy as np
 try:
     from .perception import FrameMetadata
     from .interaction import InteractionState
+    from .worker_lifecycle import process_exited, stop_process, close_channels
 except ImportError:
     from perception import FrameMetadata
     from interaction import InteractionState
+    from worker_lifecycle import process_exited, stop_process, close_channels
 
 
 @dataclass(frozen=True)
@@ -202,6 +204,8 @@ class ReconstructionWorker:
         self._key = None
         self._epoch = 0
         self._failed = None
+        self._error = None
+        self._quarantined = False
         self._process = None
         self._thread = threading.Thread(target=self._bridge, name="reconstruction-ipc", daemon=True)
         self._thread.start()
@@ -212,16 +216,18 @@ class ReconstructionWorker:
             self._key = key
             self._pending = self._completion = None
 
-    def reset(self):
+    def reset(self, *, retry=True):
         with self._condition:
             self._epoch += 1
-            self._failed = None
+            if retry and (not self._quarantined or process_exited(self._process)):
+                self._failed = self._error = None
+                self._quarantined = False
             self._key = None
             self._pending = self._completion = None
 
     def submit(self, request):
         with self._condition:
-            if self._stop.is_set() or request.key != self._key or request.key == self._failed:
+            if self._stop.is_set() or request.key != self._key or self._error is not None:
                 return False
             self._pending = request
             self._condition.notify()
@@ -235,8 +241,8 @@ class ReconstructionWorker:
     @property
     def status(self):
         with self._condition:
-            if self._key is not None and self._key == self._failed:
-                return ReconstructionStatus("unavailable", "Reconstruction unavailable; fix setup and press r to retry")
+            if self._error is not None:
+                return ReconstructionStatus("unavailable", self._error)
             if self._pending and self._pending.key == self._key:
                 return ReconstructionStatus("queued", "Newest snapshot queued")
             if self._active and self._active.key == self._key:
@@ -253,20 +259,15 @@ class ReconstructionWorker:
                     if self._stop.is_set():
                         break
                     request, self._pending = self._pending, None
-                    if request.key != self._key or request.key == self._failed:
+                    if request.key != self._key or self._error is not None:
                         continue
                     self._active = request
                     epoch = self._epoch
                 error, payload = None, None
                 try:
                     started = time.monotonic()
-                    if process is None or not process.is_alive():
-                        if process is not None:
-                            process.join(timeout=0)
-                        for channel in (requests, responses):
-                            if channel is not None:
-                                channel.cancel_join_thread()
-                                channel.close()
+                    if process is None or process_exited(process):
+                        close_channels(requests, responses)
                         requests, responses = ctx.Queue(maxsize=1), ctx.Queue(maxsize=1)
                         process = ctx.Process(target=_child, args=(requests, responses, self._factory), daemon=True)
                         self._process = process
@@ -294,9 +295,17 @@ class ReconstructionWorker:
                 except Exception as exc:
                     error = f"{type(exc).__name__}: {exc}"
                 if error:
-                    if process is not None and process.is_alive():
-                        process.terminate()
-                        process.join(timeout=.2)
+                    stopped = stop_process(process)
+                    if stopped:
+                        close_channels(requests, responses)
+                        process = requests = responses = None
+                        self._process = None
+                    else:
+                        error += "; previous inference process is still alive; replacement blocked"
+                        with self._condition:
+                            self._quarantined = True
+                            self._error = error
+                            self._pending = None
                     payload = (None, None, 0, 0, None, None, None, None, None, None)
                 result = ReconstructionResult(request, *payload[:5],
                     (time.monotonic() - request.submitted) * 1000, error, *payload[5:])
@@ -306,34 +315,21 @@ class ReconstructionWorker:
                         self._completion = result
                         if error:
                             self._failed = request.key
+                            self._error = error
                             self._pending = None
         finally:
-            if process is not None:
-                if process.is_alive():
-                    process.terminate()
-                process.join(timeout=.3)
-            for channel in (requests, responses):
-                if channel is not None:
-                    channel.cancel_join_thread()
-                    channel.close()
+            if stop_process(process):
+                close_channels(requests, responses)
+                self._process = None
 
     def close(self):
-        deadline = time.monotonic() + 2
         self._stop.set()
         with self._condition:
             self._pending = self._completion = None
             self._condition.notify_all()
-        process = self._process
-        if process is not None:
-            try:
-                if process.is_alive():
-                    process.terminate()
-            except (ValueError, AttributeError):
-                pass  # Bridge may still be starting the process.
-        self._thread.join(timeout=max(0, deadline - time.monotonic()))
-        process = self._process
-        alive = process is not None and process.pid is not None and process.is_alive()
-        return None if not self._thread.is_alive() and not alive else "Reconstruction cleanup exceeded two-second budget"
+        self._thread.join(timeout=2)
+        return (None if not self._thread.is_alive() and process_exited(self._process)
+                else "Reconstruction cleanup exceeded two-second budget; process replacement blocked")
 
 
 class ReconstructionController:
@@ -349,12 +345,13 @@ class ReconstructionController:
         self.scene = self.pixels = self.valid = None
         self.covered = self.replacement = self.fallback = None
 
-    def reset(self):
-        self.worker.reset()
+    def reset(self, *, retry=True):
+        self.worker.reset(retry=retry)
         self.key = self.active = self.pending = self.result = None
         self.blocked = self.failure = None
         self.scene = self.pixels = self.valid = None
         self.covered = self.replacement = self.fallback = None
+        self.status = ReconstructionStatus("idle", "Waiting for confirmed interaction")
 
     def invalidate(self):
         """Discard interaction work while retaining same-scene cache pixels."""
@@ -454,7 +451,9 @@ class ReconstructionController:
                 if self.worker.submit(self.pending):
                     self.active, self.pending = self.pending, None
                 else:
-                    self.failure = "Reconstruction unavailable; press r to retry"
+                    worker_status = self.worker.status
+                    self.failure = (worker_status.detail if isinstance(worker_status, ReconstructionStatus)
+                                    else "Reconstruction unavailable; press r to retry")
                     self.pending = None
         partial = covered.status == "partial"
         if key is None:

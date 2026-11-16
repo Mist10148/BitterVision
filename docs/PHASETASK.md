@@ -579,20 +579,37 @@ regression. The operator deferred recording; participant capture/review and
 selection of calibrated radii remain pending. The six visual/comparison items stay open until actual observations
 are recorded; see the November 16 Task 3.4 report.
 
+**November 16 code audit during Task 3.5:** Existing boundary, ownership,
+protection, capture/replay, and native-close checks were rerun. Fixed replay
+deadline enforcement before submission, including expiry during mask preparation.
+The real CUDA replay still used one cached request versus three per-frame
+requests on identical synthetic inputs. The six visual/calibration items remain
+open; deferred participant review provides their remaining evidence.
+
 ### Task 3.5 — Handle reset, loss, scene changes, and inference failures
 
-- [ ] Invalidate cache/results when the camera reopens or source dimensions/coordinate conventions change.
-- [ ] Make Reset background clear validity and invalidate pending interaction/reconstruction state as documented.
-- [ ] Require operator reset after physical camera adjustment; make this visible in setup/help instructions.
-- [ ] Test lighting changes and moving background objects; document the static-scene limit and recovery action.
-- [ ] On tracking loss, follow the bounded hold/release policy instead of indefinitely hiding an old location.
-- [ ] On model-load failure, invalid output, timeout, or out-of-memory error, retain an operable cover/status path.
-- [ ] Prevent retry storms; use at most a tested bounded retry or require explicit retry/reset.
-- [ ] Ensure a timed-out worker does not cause a second concurrent GPU job to be launched while the first is still running.
-- [ ] Release camera/model/worker resources on exit and verify immediate restart after an error.
-- [ ] Add focused checks for reset during inference, disable during inference, new interaction during inference, and camera reopen with an old result in flight.
+- [x] Invalidate cache/results when the camera reopens or source dimensions/coordinate conventions change.
+- [x] Make Reset background clear validity and invalidate pending interaction/reconstruction state as documented.
+- [x] Require operator reset after physical camera adjustment; make this visible in setup/help instructions.
+- [x] Test lighting changes and moving background objects; document the static-scene limit and recovery action. Synthetic source changes verified; physical scene trials remain pending.
+- [x] On tracking loss, follow the bounded hold/release policy instead of indefinitely hiding an old location.
+- [x] On model-load failure, invalid output, timeout, or out-of-memory error, retain an operable cover/status path. Memory exhaustion is fault-injected.
+- [x] Prevent retry storms; use at most a tested bounded retry or require explicit retry/reset.
+- [x] Ensure a timed-out worker does not cause a second concurrent GPU job to be launched while the first is still running.
+- [x] Release camera/model/worker resources on exit and verify immediate restart after an error.
+- [x] Add focused checks for reset during inference, disable during inference, new interaction during inference, and camera reopen with an old result in flight.
 
 **Done when:** Slow or failed inference and obsolete work cannot corrupt the current displayed scene or trap the application in an unusable state.
+
+**November 16 implementation/software verification:** All ten items have
+implementation and software evidence. Camera recovery uses c for one same-index
+attempt; r clears scene state and explicitly retries inference. Failure latches
+survive automatic changes, and confirmed process exit gates replacements. The
+190-test suite and real CUDA stale-result/reset/restart checks passed. Camera
+outcomes and scene changes were simulated; memory exhaustion was injected.
+The user deferred physical camera/lighting/moving-object and participant trials.
+This completes the software recovery work, while physical operating-envelope
+validation and human review remain pending. See the Task 3.5 test report.
 
 ### Task 3.6 — Measure and tune the integrated pipeline
 

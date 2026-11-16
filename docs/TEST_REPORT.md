@@ -604,3 +604,45 @@ The user selected a new consented local recording and operator-only visual revie
 Known limitations include conservative downsampling/restoration losing thin generated support, resulting cover pixels, nearest-neighbor prediction boundaries, possible joins between independent generated extensions, provisional mask morphology, and the static-scene cache assumption. Unseen content is synthesized rather than recovered. Actual lines, textures, shadows, body outlines, and bystander boundaries still need local participant-output review. The direct switch remains the default. The conditional 150 ms reveal experiment will be considered only if the baseline review identifies a need, with tests and local review before adoption.
 
 In the real synthetic comparison, the 8,256-pixel opaque core was generated, with 9,338 valid effect pixels and 14 remaining fallback pixels in the feather support. Status therefore stayed incomplete. Both cached and per-frame modes had zero shared-interior change on the identical inputs. This establishes reusable implementation behavior and request reduction, while real-scene stability improvement remains unmeasured.
+
+## Task 3.5 — recovery implementation and Task 3.4 code audit — November 16, 2026
+
+Completed the software recovery work using the user's selected manual in-app camera reopen and software-only validation approach. Physical camera reconnection, lighting/moving-object trials, participant recording, calibration, and human review remain deferred. No camera was opened or participant media used during this task. All image inputs were synthetic.
+
+### Implemented recovery
+
+Reconstruction mode now retains a responsive unavailable screen after initial-open/read failure. The c key makes one same-index reopen attempt through the existing backend order, releasing the prior capture and invalidating scene-bound cache, tracking, evidence, interaction, perception, and reconstruction before recovery. Frame IDs/read times remain increasing. The r key advances scene state, clears background validity and explicitly retries inference. Automatic dimension changes and camera recovery preserve model failure latches.
+
+Both workers use shared confirmed-exit teardown with termination/kill escalation. Failed process startup is handled without joining an unstarted process. Replacement queues/processes are created only after confirmed exit. A surviving process blocks new inference, including after reset, until exit can be confirmed. The bridge owns teardown/replacement; the main thread signals shutdown and observes its bounded result. Current reconstruction failures latch across new interactions and scene keys; obsolete inference successes/errors remain discarded. Existing trusted cover/cache and bounded tracking release remain available.
+
+Added operator help for c and the required r reset after camera/scene adjustment. Inspected a synthetic operator render to verify the added help remains readable. Native camera open/read calls remain driver-dependent and were mocked for this task's tests.
+
+### Task 3.4 audit and fix
+
+The prior Task 3.4 implementation, boundary safety, cache ownership, recording round trips, replay comparison, and native-close paths were rechecked. The replay helper previously called the controller before checking its deadline; an expired budget could therefore submit one unnecessary inference. It now checks after mask preparation and immediately before controller updates. Regressions cover an already-expired deadline and expiry during cover preparation, preserving prior output without worker submission. The six visual/calibration checklist items remain open; their whole wording requires the deferred local scene review.
+
+The synthetic real CUDA comparison still issued one cached request and three independent per-frame requests on the same three sources. Adapter-time sums were 222.856 ms and 776.025 ms respectively. The report is `outputs/task34-verification/synthetic-session/replays/20261116-222512-b1548e/report.json`. Cold startup is reported separately within the first request's total timing. Identical synthetic sources establish software behavior and request reduction, while real-scene visual stability remains unmeasured.
+
+### Verification
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Full regression suite | PASSED | 190 tests in 111.592 seconds. |
+| Worker/controller/calibration checks | PASSED | 40 tests in 102.065 seconds, including injected memory exhaustion, process-start failure, explicit retry, cache/reset behavior, and existing calibration checks. |
+| Interaction/cover/operator checks | PASSED | 63 tests in 5.912 seconds, including timestamp-based loss/release and safe current-frame covering. |
+| Final focused recovery/calibration checks | PASSED | 20 tests in 10.496 seconds after unavailable-screen throttling and deadline refinements. |
+| Surviving-process protection | PASSED | Controlled process doubles keep terminate/kill ineffective. Both workers reject new submissions and reset cannot launch a second process while the old one remains alive. |
+| Camera recovery entry point | PASSED | Mocked initial failure, repeated manual reopen failure, read failure, successful same-size reopen, and an old reconstruction already in flight. Old results cannot populate the new scene. |
+| Synthetic lighting/moving background | PASSED | Changed source brightness and a moving background patch stay exact outside current effect. Existing generated pixels remain static until explicit reset, which clears validity and restores cover while new work is pending. |
+| Real CUDA obsolete-result/reset/restart | PASSED | Accepted only requests 2, 4, and 5 after invalidating active requests 1 and 3; resident process reuse, source preservation, confirmed cleanup, and immediate fresh-worker initialization passed. |
+| CLI/dependency/compilation/whitespace | PASSED | Diagnostic script/module and calibration help, pip check, compilation, and git diff checks passed. |
+
+The real CUDA recovery check used 641×479 sources and produced 43,581 generated pixels per accepted result. Total/adapter milliseconds were 25,453.0/278.288 for the current scene after invalidating the cold active job, 469.0/201.149 for fresh work after a resident same-key reset, and 18,359.0/224.442 for a new worker after confirmed shutdown. The first sample includes waiting for obsolete cold work to finish serially. These are individual samples collected alongside software checks, providing no full-pipeline performance guarantee. The test driver, machine-readable results, logs, and synthetic operator render are under ignored `outputs/task35-verification/`.
+
+Memory exhaustion was injected as `torch.cuda.OutOfMemoryError`; actual GPU exhaustion was not induced. Camera opening/read results were mocked; physical backend stalls and real scene changes remain unmeasured. The source-coordinate contract supports identity transforms only and rejects unsupported conventions at its boundary.
+
+The first worker-focused run exceeded the existing 10-second synthetic-child test wait during Windows/PyTorch startup. The test wait is now bounded at 30 seconds, while production's 120-second timeout remains unchanged. Timeout tests wait for the child to start and block before forcing expiration, so they exercise active-job cleanup. Subsequent focused and full suites passed. Third-party optional Triton warnings remained informational.
+
+### Completion boundary
+
+Task 3.5's ten implementation/check items have software evidence, with synthetic scene changes and injected failures labeled above. Physical operating-envelope validation and human review remain pending. Task 3.4 remains 3/9 checked, with all six visual/calibration items awaiting actual recording/review. No recorded participant evidence or calibrated boundary setting was fabricated.

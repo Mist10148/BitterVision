@@ -412,6 +412,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
     capture_sequence = processed_count = stale_count = 0
     scene_generation = 0
     source_shape = None
+    camera_error = None
     last_display_read_ns = None
     last_processed_metadata = None
     operator = operator or reconstruct
@@ -431,12 +432,47 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
     last_dashboard = None
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
 
+    def close_window(name):
+        try:
+            cv2.destroyWindow(name)
+        except cv2.error:
+            try:
+                visible = cv2.getWindowProperty(name, cv2.WND_PROP_VISIBLE) >= 1
+            except cv2.error:
+                visible = False
+            if visible:
+                raise
+
+    def clear_camera(reason):
+        nonlocal capture, scene_generation, source_shape, camera_error, pending_reset
+        if capture is not None:
+            capture.release()
+            capture = None
+        scene_generation += 1
+        source_shape = None
+        camera_error = reason
+        pending_reset = True
+        invalidate_perception(clear_cache=True)
+
+    def reopen_camera():
+        nonlocal capture, camera_error
+        clear_camera("CAMERA UNAVAILABLE - press c to reopen")
+        try:
+            capture = _open_camera(cv2, index)
+        except Exception as exc:
+            _error(index, f"camera reopen raised {type(exc).__name__}: {exc}", "Fix the connection and press c to retry.")
+        if capture is not None:
+            camera_error = None
+            print(f"CAMERA REOPENED index={index} scene={scene_generation}")
+        else:
+            print(f"CAMERA UNAVAILABLE index={index}; press c to retry")
+
     def invalidate_perception(clear_cache=False, retry=False):
         nonlocal last_dashboard, last_display_read_ns
         nonlocal snapshot_created, debug_created
         perception_worker.invalidate(retry=retry)
         if clear_cache:
-            reconstructor.reset()
+            reconstructor.reset(retry=retry)
         else:
             reconstructor.invalidate()
         tracker.reset()
@@ -445,10 +481,10 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
         timing.clear_pending()
         last_dashboard = last_display_read_ns = None
         if snapshot_created:
-            cv2.destroyWindow(snapshot_window)
+            close_window(snapshot_window)
             snapshot_created = False
         if debug_created:
-            cv2.destroyWindow(debug_window)
+            close_window(debug_window)
             debug_created = False
 
     try:
@@ -468,11 +504,18 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
             perception_worker = PerceptionWorker(model_path)
         else:
             landmarker = _make_landmarker(mp, model_path)
-        capture = _open_camera(cv2, index)
-        if capture is None:
-            return 1
         if reconstruct:
             reconstructor = ReconstructionController()
+            try:
+                capture = _open_camera(cv2, index)
+            except Exception as exc:
+                _error(index, f"camera open raised {type(exc).__name__}: {exc}", "Fix the connection and press c to retry.")
+            if capture is None:
+                camera_error = "CAMERA UNAVAILABLE - press c to reopen"
+        else:
+            capture = _open_camera(cv2, index)
+            if capture is None:
+                return 1
 
         window = f"BitterVision {'operator' if operator else 'pose diagnostic'} - camera {index}"
         debug_window = f"BitterVision debug - camera {index}"
@@ -500,31 +543,40 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                         invalidate_perception()
                 if pending_reset:
                     timing.clear_pending()
-            try:
-                ok, frame = capture.read()
-                read_ns = clock_ns()
-            except Exception as exc:
-                _error(index, f"camera frame read raised {type(exc).__name__}: {exc}", "Check the camera connection and close other camera apps, then retry.")
-                status = 1
-                break
-            if not ok or frame is None or frame.size == 0:
-                _error(index, "camera frame read failed or returned an empty frame", "Check the camera connection and permissions, close other camera apps, then retry.")
-                status = 1
-                break
+            frame = None
+            read_ns = clock_ns()
+            if capture is not None:
+                try:
+                    ok, frame = capture.read()
+                    read_ns = clock_ns()
+                    if not ok or frame is None or frame.size == 0:
+                        raise RuntimeError("camera frame read failed or returned an empty frame")
+                except Exception as exc:
+                    _error(index, f"camera read failed: {type(exc).__name__}: {exc}",
+                           "Check the connection, permissions, and other camera apps; press c to reopen in reconstruction mode.")
+                    if reconstruct:
+                        clear_camera("CAMERA UNAVAILABLE - press c to reopen")
+                        frame = None
+                    else:
+                        status = 1
+                        break
 
-            capture_sequence += 1
-            ready = True
+            if frame is not None:
+                capture_sequence += 1
+            ready = frame is not None
             adapted = None
             if reconstruct:
-                shape = frame.shape[:2]
-                if source_shape is not None and shape != source_shape:
-                    scene_generation += 1
-                    invalidate_perception(clear_cache=True)
-                source_shape = shape
-                height, width = shape
-                metadata = FrameMetadata(capture_sequence, read_ns / 1e9, width, height, scene_generation)
-                perception_worker.submit(PerceptionRequest(metadata, read_ns, frame))
-                completion = perception_worker.poll()
+                completion = None
+                if frame is not None:
+                    shape = frame.shape[:2]
+                    if source_shape is not None and shape != source_shape:
+                        scene_generation += 1
+                        invalidate_perception(clear_cache=True)
+                    source_shape = shape
+                    height, width = shape
+                    metadata = FrameMetadata(capture_sequence, read_ns / 1e9, width, height, scene_generation)
+                    perception_worker.submit(PerceptionRequest(metadata, read_ns, frame))
+                    completion = perception_worker.poll()
                 now_ns = clock_ns()
                 ready = False
                 if completion is not None and completion.error is None:
@@ -557,7 +609,9 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                     dashboard = last_dashboard.copy() if last_dashboard is not None else np.zeros((180, 1100, 3), np.uint8)
                     if last_dashboard is None:
                         message = "WAITING FOR FRESH ALIGNED PERCEPTION"
-                        if perception_worker.error:
+                        if camera_error:
+                            message = camera_error
+                        elif perception_worker.error:
                             message = "PERCEPTION UNAVAILABLE - press r to retry"
                         elif stale_count:
                             message = "STALE PERCEPTION - waiting for aligned frame"
@@ -565,8 +619,10 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                                     0.65, (90, 220, 255), 1, cv2.LINE_AA)
                         cv2.putText(dashboard, f"Single Defense Mode {'ON' if interaction_enabled else 'OFF'}", (15, 85),
                                     cv2.FONT_HERSHEY_SIMPLEX, 0.55, (240, 240, 240), 1, cv2.LINE_AA)
-                        cv2.putText(dashboard, "d mode | r reset | [ / ] sensitivity | q / Esc exit", (15, 110),
+                        cv2.putText(dashboard, "d mode | r reset | c reopen camera | [ / ] sensitivity | q / Esc exit", (15, 110),
                                     cv2.FONT_HERSHEY_SIMPLEX, 0.55, (240, 240, 240), 1, cv2.LINE_AA)
+                        cv2.putText(dashboard, "After camera adjustment or scene change, press r to reset background", (15, 140),
+                                    cv2.FONT_HERSHEY_SIMPLEX, 0.48, (240, 240, 240), 1, cv2.LINE_AA)
             else:
                 sequence = capture_sequence
                 timestamp_ms = _timestamp_ms(read_ns, start_ns, previous_timestamp_ms)
@@ -619,14 +675,14 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                             debug_created = True
                         cv2.imshow(debug_window, _fit_dashboard(cv2, dashboard))
                     elif debug_created:
-                        cv2.destroyWindow(debug_window)
+                        close_window(debug_window)
                         debug_created = False
                     if reconstructor is not None:
                         snapshot = reconstructor.update(frame, tracked, interaction_result, covered)
                         available = snapshot is not None and snapshot.error is None
                         new_id = snapshot.request.request_id if available else None
                         if snapshot_created and new_id != snapshot_id:
-                            cv2.destroyWindow(snapshot_window)
+                            close_window(snapshot_window)
                             snapshot_created = False
                         if available and new_id != dismissed_snapshot:
                             if not snapshot_created:
@@ -650,7 +706,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                 cv2.putText(display_dashboard, label, (14, display_dashboard.shape[0] - 6), cv2.FONT_HERSHEY_SIMPLEX,
                             0.45, (240, 240, 240), 1, cv2.LINE_AA)
             cv2.imshow(window, display_dashboard if operator else _fit_dashboard(cv2, dashboard))
-            key = cv2.waitKey(1) & 0xFF
+            key = cv2.waitKey(30 if reconstruct and capture is None else 1) & 0xFF
             if operator:
                 # HighGUI backends may return -1 or raise after a native close.
                 try:
@@ -704,6 +760,8 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                     print("Still not saved: waiting for a fresh aligned comparison.")
                 else:
                     _save_still(cv2, display_dashboard, sequence, run_id)
+            elif reconstruct and key == ord("c"):
+                reopen_camera()
             elif interaction_machine is not None and key in (ord("d"), ord("r")):
                 if key == ord("d"):
                     interaction_enabled = not interaction_enabled
@@ -741,19 +799,19 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                 status = 1
         if window_created:
             try:
-                cv2.destroyWindow(window)
+                close_window(window)
             except Exception as exc:
                 print(f"Warning: could not close diagnostic window: {exc}", file=sys.stderr)
                 status = 1
         if debug_created:
             try:
-                cv2.destroyWindow(debug_window)
+                close_window(debug_window)
             except Exception as exc:
                 print(f"Warning: could not close debug window: {exc}", file=sys.stderr)
                 status = 1
         if snapshot_created:
             try:
-                cv2.destroyWindow(snapshot_window)
+                close_window(snapshot_window)
             except Exception as exc:
                 print(f"Warning: could not close snapshot window: {exc}", file=sys.stderr)
                 status = 1

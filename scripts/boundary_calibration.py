@@ -265,11 +265,13 @@ def variants(stage, dilation, feather):
 def run_frame(controller, frame, tracking, pair, config, deadline):
     interaction = manual_interaction(tracking, pair)
     covered = apply_cover(frame, tracking.metadata, tracking, interaction, config)
+    if time.monotonic() >= deadline:
+        raise TimeoutError('Replay budget reached before submission; partial results retained')
     controller.update(frame, tracking, interaction, covered)
     while controller.active is not None or controller.pending is not None:
+        time.sleep(.005)
         if time.monotonic() >= deadline:
             raise TimeoutError('Replay budget reached; partial results retained')
-        time.sleep(.005)
         controller.update(frame, tracking, interaction, covered)
     if controller.failure:
         raise RuntimeError(controller.failure)

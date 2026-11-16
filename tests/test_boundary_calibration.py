@@ -78,18 +78,20 @@ class CalibrationTest(unittest.TestCase):
                              [entry['source_index'] for entry in regenerated['frames']])
             self.assertTrue(all(item['mae'] == 0 for item in cached['shared_interior_mae']))
 
-    def test_deadline_preserves_cover_and_aborts_pending_work(self):
+    def test_expired_deadline_preserves_cover_without_submitting_work(self):
         frame, tracking, _interaction, _cover = scene()
         worker = Mock()
         worker.poll.return_value = None
         worker.submit.return_value = True
         controller = ReconstructionController(worker)
+        previous = calibration.apply_cover(frame, tracking.metadata, tracking,
+                                           calibration.manual_interaction(tracking, (1, 2)))
+        controller.covered = previous
         with self.assertRaises(TimeoutError):
             calibration.run_frame(controller, frame, tracking, (1, 2), CoverConfig(), deadline=0)
-        self.assertIsNotNone(controller.active)
-        np.testing.assert_array_equal(controller.covered.frame[controller.fallback],
-                                     calibration.apply_cover(frame, tracking.metadata, tracking,
-                                         calibration.manual_interaction(tracking, (1, 2))).frame[controller.fallback])
+        worker.submit.assert_not_called()
+        self.assertIsNone(controller.active)
+        self.assertIs(controller.covered, previous)
 
     def test_cli_preserves_explicit_capture_and_bounded_replay(self):
         with patch.object(calibration, 'capture', return_value=0) as capture:
@@ -97,6 +99,21 @@ class CalibrationTest(unittest.TestCase):
             self.assertEqual(capture.call_args.args[0].width, 640)
         with self.assertRaises(SystemExit):
             calibration.main(['replay', '--session', '.', '--stage', 'compare', '--budget-seconds', '901'])
+
+    def test_deadline_checked_after_mask_preparation(self):
+        frame, tracking, _interaction, _cover = scene()
+        worker = Mock()
+        controller = ReconstructionController(worker)
+        prepare = calibration.apply_cover
+        with patch.object(calibration.time, 'monotonic', return_value=0) as clock:
+            def prepare_then_expire(*args):
+                covered = prepare(*args)
+                clock.return_value = 2
+                return covered
+            with patch.object(calibration, 'apply_cover', side_effect=prepare_then_expire):
+                with self.assertRaises(TimeoutError):
+                    calibration.run_frame(controller, frame, tracking, (1, 2), CoverConfig(), deadline=1)
+        worker.submit.assert_not_called()
 
     def test_capture_saves_only_after_manual_start_and_releases_resources(self):
         from contextlib import ExitStack

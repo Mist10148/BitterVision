@@ -12,8 +12,10 @@ import numpy as np
 
 try:
     from .perception import FrameMetadata, PerceptionFrame, adapt_result
+    from .worker_lifecycle import process_exited, stop_process, close_channels
 except ImportError:
     from perception import FrameMetadata, PerceptionFrame, adapt_result
+    from worker_lifecycle import process_exited, stop_process, close_channels
 
 
 @dataclass(frozen=True)
@@ -100,6 +102,7 @@ class PerceptionWorker:
         self._epoch = 0
         self._last_submitted = self._last_returned = None
         self._process = None
+        self._quarantined = False
         self.error = None
         self.replaced = self.discarded = 0
         self._thread = threading.Thread(target=self._bridge, name="perception-ipc", daemon=True)
@@ -109,8 +112,9 @@ class PerceptionWorker:
         with self._condition:
             self._epoch += 1
             self._pending = self._completion = None
-            if retry:
+            if retry and (not self._quarantined or process_exited(self._process)):
                 self.error = None
+                self._quarantined = False
 
     def submit(self, request):
         with self._condition:
@@ -153,7 +157,8 @@ class PerceptionWorker:
                 error, payload = None, None
                 try:
                     started = time.monotonic()
-                    if process is None:
+                    if process is None or process_exited(process):
+                        close_channels(requests, responses)
                         requests, responses = ctx.Queue(maxsize=1), ctx.Queue(maxsize=1)
                         process = ctx.Process(target=_child, args=(requests, responses, self._factory), daemon=True)
                         self._process = process
@@ -180,15 +185,16 @@ class PerceptionWorker:
                 except Exception as exc:
                     error = f"{type(exc).__name__}: {exc}"
                 if error:
-                    if process is not None and process.pid is not None:
-                        if process.is_alive():
-                            process.terminate()
-                        process.join(timeout=.3)
-                    for channel in (requests, responses):
-                        if channel is not None:
-                            channel.cancel_join_thread()
-                            channel.close()
-                    process = requests = responses = None
+                    if stop_process(process):
+                        close_channels(requests, responses)
+                        process = requests = responses = None
+                        self._process = None
+                    else:
+                        error += "; previous perception process is still alive; replacement blocked"
+                        with self._condition:
+                            self._quarantined = True
+                            self.error = error
+                            self._pending = None
                     perception, inference_ms, completed_ns = None, 0.0, time.perf_counter_ns()
                 result = PerceptionResult(request, perception, inference_ms, completed_ns, error)
                 with self._condition:
@@ -202,20 +208,16 @@ class PerceptionWorker:
                     else:
                         self.discarded += 1
         finally:
-            if process is not None and process.pid is not None:
+            if process is not None and not process_exited(process):
                 # Let an idle model close normally; blocked inference is terminated.
                 try:
                     requests.put_nowait(None)
                 except queue.Full:
                     pass
                 process.join(timeout=.3)
-                if process.is_alive():
-                    process.terminate()
-                    process.join(timeout=.3)
-            for channel in (requests, responses):
-                if channel is not None:
-                    channel.cancel_join_thread()
-                    channel.close()
+            if stop_process(process):
+                close_channels(requests, responses)
+                self._process = None
 
     def close(self):
         self._stop.set()
@@ -223,6 +225,5 @@ class PerceptionWorker:
             self._pending = self._completion = None
             self._condition.notify_all()
         self._thread.join(timeout=2)
-        process = self._process
-        alive = process is not None and process.pid is not None and process.is_alive()
-        return None if not self._thread.is_alive() and not alive else "Perception cleanup exceeded two-second budget"
+        return (None if not self._thread.is_alive() and process_exited(self._process)
+                else "Perception cleanup exceeded two-second budget; process replacement blocked")

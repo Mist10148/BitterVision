@@ -171,7 +171,7 @@ class DelayedPerception:
 
 
 class AsyncDiagnosticTest(unittest.TestCase):
-    def run_ui(self, worker, keys, *, clock_step=10_000_000):
+    def run_ui(self, worker, keys, *, clock_step=10_000_000, open_results=None, camera_frames=None, on_key=None):
         from contextlib import ExitStack
         import io
         import types
@@ -190,14 +190,24 @@ class AsyncDiagnosticTest(unittest.TestCase):
             capture = Mock()
             markers = iter(range(1, 200))
             capture.read.side_effect = lambda: (True, np.full((480, 640, 3), next(markers), np.uint8))
+            if camera_frames is not None:
+                capture.read.side_effect = camera_frames
             for name, value in (("_sha256", "checksum"), ("_open_camera", capture),
                                 ("PerceptionWorker", worker), ("ReconstructionController", controller)):
-                stack.enter_context(patch("scripts.pose_diagnostic." + name, return_value=value))
+                mocked = stack.enter_context(patch("scripts.pose_diagnostic." + name, return_value=value))
+                if name == '_open_camera' and open_results is not None:
+                    mocked.side_effect = [capture if available else None for available in open_results]
             stack.enter_context(patch("scripts.pose_diagnostic.MODEL_PATHS", {"full": Mock()}))
             for name in ("namedWindow", "destroyWindow", "createTrackbar", "setTrackbarPos"):
                 stack.enter_context(patch.object(cv2, name))
             stack.enter_context(patch.object(cv2, "getWindowProperty", return_value=1))
-            stack.enter_context(patch.object(cv2, "waitKey", side_effect=keys))
+            key_sequence = iter(keys)
+            def wait_key(delay):
+                key = next(key_sequence)
+                if on_key is not None:
+                    on_key(key, controller, gpu)
+                return key
+            stack.enter_context(patch.object(cv2, "waitKey", side_effect=wait_key))
             shown = stack.enter_context(patch.object(cv2, "imshow"))
             rendered = stack.enter_context(patch("scripts.pose_diagnostic.render_operator", wraps=render_operator))
             from scripts.perception import ParticipantTracker
@@ -211,7 +221,10 @@ class AsyncDiagnosticTest(unittest.TestCase):
                                     clock_ns=clock, reconstruct=True)
             self.assertEqual(status, 0)
             self.assertTrue(worker.closed)
-            capture.release.assert_called_once()
+            if open_results is None:
+                capture.release.assert_called_once()
+            else:
+                self.assertEqual(capture.release.call_count, sum(open_results))
             gpu.close.assert_called_once()
             return rendered.call_args_list, tracked.call_args_list, shown.call_args_list, output.getvalue()
 
@@ -287,6 +300,45 @@ class AsyncDiagnosticTest(unittest.TestCase):
         self.assertTrue(all(call.args[0].metadata.scene_generation == 0 for call in tracked))
         self.assertTrue(all(call.args[0].metadata.frame_id > 1 for call in tracked))
         self.assertIn('stale=1', output)
+
+    def test_initial_camera_failure_and_manual_reopen(self):
+        worker = DelayedPerception()
+        rendered, tracked, shown, output = self.run_ui(worker,
+            [ord('c'), -1, ord('c'), -1, -1, ord('q')], open_results=[False, False, True])
+        self.assertTrue(rendered)
+        self.assertEqual(worker.invalidations, 2)
+        self.assertTrue(all(call.args[0].metadata.scene_generation == 2 for call in tracked))
+        self.assertIn('CAMERA REOPENED index=0 scene=2', output)
+        self.assertGreater(len(shown), len(rendered))
+
+    def test_read_failure_reopen_rejects_old_frame_at_same_dimensions(self):
+        worker = DelayedPerception()
+        good = (True, np.full((480, 640, 3), 123, np.uint8))
+        rendered, tracked, shown, output = self.run_ui(worker,
+            [-1, -1, ord('c'), -1, -1, ord('q')],
+            open_results=[True, True], camera_frames=[good, (False, None), good, good, good])
+        self.assertTrue(rendered)
+        self.assertTrue(all(call.args[0].metadata.scene_generation == 2 for call in tracked))
+        self.assertIn('CAMERA REOPENED', output)
+        self.assertGreaterEqual(worker.invalidations, 2)
+
+    def test_reopen_rejects_reconstruction_already_in_flight(self):
+        from tests.test_reconstruction import result_for
+        old_requests = []
+        def complete_on_reopen(key, controller, gpu):
+            if key == ord('c'):
+                self.assertIsNotNone(controller.active)
+                old_requests.append(controller.active)
+                gpu.poll.return_value = result_for(controller.active)
+            if key == ord('q'):
+                self.assertFalse(controller.valid.any())
+        worker = DelayedPerception()
+        rendered, tracked, shown, output = self.run_ui(worker,
+            [-1] * 50 + [ord('c')] + [-1] * 4 + [ord('q')], open_results=[True, True],
+            on_key=complete_on_reopen)
+        self.assertEqual(len(old_requests), 1)
+        self.assertTrue(any(call.args[0].metadata.scene_generation == 1 for call in tracked))
+        self.assertIn('CAMERA REOPENED', output)
 
 
 if __name__ == '__main__':

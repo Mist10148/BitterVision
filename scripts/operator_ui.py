@@ -185,6 +185,9 @@ def render_operator(frame, tracking, interaction, covered, controls, timing, rec
         text(line, footer_y + index * 22)
     for index, line in enumerate(timing.lines()):
         text(line, footer_y + 48 + index * 22, scale=0.48)
-    text("d mode | r reset | [ / ] sensitivity | g debug | q / Esc exit", footer_y + 121)
+    camera_help = " | c reopen camera" if reconstruction is not None else ""
+    text(f"d mode | r reset{camera_help} | [ / ] sensitivity | g debug | q / Esc exit", footer_y + 121)
+    if reconstruction is not None:
+        text("After camera / scene changes: press r", 127, x=610, scale=0.43)
     text("1-6 scenarios | 0 ends interval | s explicit consented still (--save-stills required)", footer_y + 146, scale=0.48)
     return output
