@@ -120,12 +120,12 @@ class Timeline:
 
     def control(self, now_ns, controller):
         elapsed = self.elapsed()
+        if self.controls and self.failure_reset and controller.result is not None and not controller.result.error:
+            self.recovered = True
         if elapsed >= self.seconds:
             self.completed = True
             return ord('q')
         if self.controls:
-            if self.failure_reset and controller.result is not None and not controller.result.error:
-                self.recovered = True
             if controller.failure and not self.failure_reset:
                 if self.failure_seen is None:
                     self.failure_seen = elapsed
@@ -195,6 +195,21 @@ class HeadlessDisplay:
         return -1
 
 
+def case_failures(metrics, mode, seconds, completed):
+    failures = []
+    if not completed:
+        failures.append('requested duration not completed')
+    if not metrics.bounds_ok:
+        failures.append('queue bound exceeded')
+    if metrics.counts['processed_display'] < 2:
+        failures.append('fewer than two distinct processed submissions')
+    if mode == 'controlled' and seconds >= 60:
+        for event in ('confirmation', 'reconstruction_displayed'):
+            if not metrics.counts[event]:
+                failures.append(f'expected {event} not observed')
+    return failures
+
+
 def run_case(output, mode, seconds, long_side, *, headless=False, faults=False):
     import mediapipe as mp
     timeline = Timeline(seconds, controls=faults)
@@ -217,9 +232,12 @@ def run_case(output, mode, seconds, long_side, *, headless=False, faults=False):
         status = run_diagnostic(0,'lite',False,HeadlessDisplay() if headless else cv2,mp,np,
             reconstruct=True,long_side=long_side,metrics=metrics,capture_factory=timeline.capture,
             perception_factory=factory,reconstruction_factory=reconstruction,control_source=timeline.control)
-        if not timeline.completed or not metrics.bounds_ok:
+        failures = case_failures(metrics, mode, seconds, timeline.completed)
+        metrics.context['validation_failures'] = failures
+        if failures:
             status = 1
         if faults and not (injected.value and timeline.failure_reset and timeline.recovered):
+            failures.append('fault injection, reset or fresh recovery result missing')
             status = 1
         return status
     finally:

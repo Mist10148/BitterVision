@@ -232,7 +232,9 @@ class PipelineMetrics:
              outcome='unmeasured' if processed_rate is None else 'pass' if processed_rate >= 15 else 'miss',
              scope='application/fixture proxy; representative validation pending')
         temporary = self.directory / 'summary.json.tmp'
-        temporary.write_text(json.dumps(summary, indent=2, allow_nan=False), encoding='utf-8')
-        temporary.replace(self.directory / 'summary.json')
-        self.stream.close()
-        self.closed = True
+        try:
+            temporary.write_text(json.dumps(summary, indent=2, allow_nan=False), encoding='utf-8')
+            temporary.replace(self.directory / 'summary.json')
+        finally:
+            self.closed = True
+            self.stream.close()

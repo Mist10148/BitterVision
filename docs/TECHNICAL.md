@@ -342,3 +342,48 @@ The Task 3.5 audit additionally clears active-job metadata only after confirmed
 process exit during teardown. A real spawned-process regression covers a
 quarantined worker refusing replacement, confirmed exit, explicit reset, and
 successful fresh work. Physical camera and scene validation remains deferred.
+
+### Task 3.7 integrated validation contract
+
+`scripts.integrated_validation` has capture/review/report commands. Capture calls
+the normal `run_diagnostic` reconstruction path with optional `on_capture`,
+`on_processed`, `on_key`, `trial_status`, and `initial_sensitivity` arguments.
+Hooks are used in reconstruction mode. Captured metadata follows source-dimension
+invalidation; processed callbacks receive the exact source, submitted comparison,
+tracking/interaction, controller, submission timestamp and current controls.
+They run on the main thread; the recorder copies sampled arrays into a writer
+queue with at most two waiting items. Normal callers retain existing defaults.
+
+The writer stores lossless source/comparison PNG samples at up to 10 Hz per
+stream with frame IDs, read timestamps, source/image dimensions, scene and clip
+IDs in JSONL. Every saved comparison includes a `paired_source_path` to its exact original
+PNG, independently of the paced raw capture stream. Both arrays are owned by
+the same bounded writer item and use the comparison's source frame ID/time.
+Numeric processed observations retain confirmation/generation,
+trusted identity, settings, replacement/fallback counts and status. Pre-recording
+sources cannot enter a new clip. Recording starts only on v and does not require
+a detected pair, allowing missed detections to remain evidence. n advances the
+case only while stopped. Each clip is bounded at 60 seconds; capture sessions
+are bounded at 20 minutes. Writer failure disables recording, and unconfirmed
+two-second teardown marks recordings incomplete rather than claiming cleanup.
+
+Version-1 session/label records extend the existing session-local anonymous-ID
+scheme. Operator-reviewed intervals are start-inclusive/end-exclusive. Only
+complete clips with source/comparison evidence and reviewed pass/fail labels
+enter counts; unmeasured/unreviewed clips remain excluded. Matching is one-to-one,
+duplicate generation observations do not inflate detections, and extra
+confirmations count as false positives. Precision/recall retain denominators;
+false triggers/minute uses reviewed negative duration. Visual judgments and
+detector event counts are separate. Auxiliary controls are excluded from primary
+event metrics. Real identity preservation still requires local human inspection.
+
+Tuning/evaluation reports stay separate. --freeze requires all 15 primary tuning
+scenarios reviewed at one unchanged setting, and stores the recorded runtime
+fingerprint and settings. Evaluation requires that freeze, initializes its
+sensitivity, rejects runtime mismatch and settings changes, and retains failures.
+The fingerprint covers scripts and dependency requirements, alongside actual Git
+revision/dirty state and model provenance in metrics. Freeze is not quality
+approval. Offline MJPG exports preserve timestamp gaps by resampling and are
+explicitly review media, not performance evidence. Footage remains ignored/local
+until team deletion. The optional f fault exists only in the validation failure
+scenario and raises once on actual work without allocating excessive memory.

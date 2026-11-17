@@ -325,6 +325,87 @@ the defaults pending representative quality review. Application timing excludes
 sensor buffering and physical display latency. See [measured results and open
 validation](docs/TEST_REPORT.md).
 
+### Integrated participant validation (Task 3.7)
+
+This uses the normal detector and CUDA reconstruction. It does not manually
+activate a selected pair. Confirm consent from all three people before launch,
+keep the camera fixed, and put the pair in view before startup to check the
+no-empty-scene requirement. Replace the example distances and descriptions with
+your actual setup:
+
+```powershell
+& .\.venv-repro\Scripts\python.exe -m scripts.integrated_validation capture --session S01 --split tuning --near-metres 2 --far-metres 3 --lighting "actual room lighting" --clothing "P01 dark top; P02 light top; P03 patterned top" --consent-confirmed --startup-people-visible
+```
+
+The printed directory is private under ignored `outputs/task37/`. Source Git
+revision, dirty state, runtime fingerprint, settings, original frames and aligned
+comparisons are retained locally. **v** starts/stops a clip; **n** advances the
+scenario while stopped. Saving is off in preview. Each clip stops at 60 seconds;
+the session has a 20-minute limit. Stop each clip with v before q: exiting during
+recording preserves an incomplete clip. Existing d/r/c controls remain active.
+
+Each session has five positive scenarios (near/far frontal, angled, movement,
+occlusion/bystander) and ten negatives (close standing at two angles, crossing,
+walking past, two brief hugs, handshake, high-five, solo, ordinary arm movement).
+Hold sustained hugs long enough to observe cold reconstruction, aiming for
+20 seconds if comfortable. Brief hugs should be under 0.75 seconds. Separate
+for at least two seconds and wait for the searching state before
+starting each primary clip; begin recording before the annotated action. Keep
+mode enabled for primary cases. Reserve mode toggles and injected failures for
+their auxiliary cases.
+Use the measured near/far marks and approximately
+45 degrees for the angled case; record actual framing and conditions rather than
+claiming an established supported envelope.
+
+Additional scenarios cover separation/re-entry and a new-location hug, partial
+replacement/reset, mode-off during inference, model failure/recovery, and camera
+reopen. In the failure scenario only, f arms a single injected failure on the
+next actual job. If cache already satisfies the mask, press r to request new
+work. After unavailable status appears, r explicitly retries. No actual memory
+exhaustion is induced. Keep the third person separable and verify their pixels
+remain live; record ambiguity or failures. Physical camera/lighting outcomes
+must be observed rather than inferred from synthetic tests.
+
+Review every recorded clip locally. Substitute the printed session path and
+actual reviewer identifier:
+
+```powershell
+& .\.venv-repro\Scripts\python.exe -m scripts.integrated_validation review --session outputs/task37/SESSION --clip C001 --reviewer "team reviewer" --notes "actual observations"
+& .\.venv-repro\Scripts\python.exe -m scripts.integrated_validation report --session outputs/task37/SESSION --export --freeze
+```
+
+Review keys: a/d step, j/k skip ten samples, Space play, t switch source/output,
+i/o mark the annotated event's beginning/end, 1/2/3 choose pass/fail/unmeasured,
+y save, q cancel. Annotation describes observed ground truth, not the detector's
+response. Inspect identity, bystander preservation, outlines/gaps, movement,
+vacated positions, partial status, generated joins, separation and recovery.
+Failure observations should include the displayed frame number. No assistant
+image inspection or external media upload is required.
+
+Unreviewed, incomplete and unmeasured clips do not enter event counts. Report
+failures too; counts and denominators stay separate by tuning/evaluation split.
+The freeze requires all 15 primary tuning scenarios reviewed at the same setting.
+It records settings for independent evaluation and does not approve quality.
+After fixes or tuning, repeat affected checks and collect a complete primary set
+at the chosen setting before freezing. Report/export can run without --freeze
+to inspect partial results.
+
+Run S02 with `--split evaluation --frozen-session outputs/task37/TUNING_SESSION`
+and updated lighting/clothing descriptions, retaining other capture arguments.
+Keep the application running for at least ten minutes, including controls and
+recording pauses. Changing frozen settings or runtime requires new tuning and
+evaluation evidence. If evaluation reveals a defect, preserve that failure,
+fix using tuning evidence, and record a new evaluation session.
+
+Recording samples at up to 10 Hz use a background writer with two waiting items.
+Dated raw captures are sampled independently; every saved comparison also retains
+its exact original source PNG through `paired_source_path` in `frames.jsonl`.
+Dropped recording samples are counted; performance uses full-rate numeric
+application events, including recording overhead. AVI exports resample timestamps
+for review and never establish throughput. Sensor and physical display delay
+remain outside the timing boundary. Media stays on this PC until the team
+manually deletes it; keep footage out of Git and external tools.
+
 ### LaMa checkpoint and inpainting experiment (Task 1.5)
 
 The Task 1.2 import probe failed on November 6, 2026 with `ModuleNotFoundError: No module named 'albumentations'`. Its `bin/predict.py` also explicitly selects CPU and imports the research prediction/training-data stack. Task 1.5 instead loads only the upstream FFC generator architecture from the pinned source checkout and the generator weights from the checkpoint. This uses the existing `.venv` packages and does not install the legacy LaMa requirements or a second OpenCV provider. The old import failure remains in the [Task 1.2 checklist evidence](docs/PHASETASK.md).

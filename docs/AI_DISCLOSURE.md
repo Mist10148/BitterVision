@@ -215,3 +215,20 @@ Actual counts, timing samples, failed compatibility checks, fault-injection
 correction, and completion limits are recorded in the Task 3.6 test report.
 Participant calibration, representative performance, and human review remain
 pending. No team approval or target revision is fabricated.
+
+## Task 3.7 and Task 3.6 audit assistance — November 17, 2026 (PHT)
+
+OpenAI Codex implemented normal-detector integrated validation, bounded private
+recording, operator-only local review/annotation, split-specific event reports,
+settings/runtime freezes, benchmark milestone checks, duration-boundary recovery
+handling, tests, and a Check-in 3 draft. The user selected a full two-session
+feasibility trial with three people, tuning fixes followed by new evaluation,
+and local media retention until manual team deletion.
+
+Software checks use synthetic images and observations, including real local CUDA
+reconstruction and headless submission. They do not establish participant quality.
+Participant readiness/consent is confirmed separately before camera launch;
+operator review supplies visual conclusions. No participant media has been used
+or uploaded during software implementation, and no sub-agents were used.
+Actual trial outcomes, human review and submission must be appended when they
+occur. No automatic commit or external check-in message is authorized or claimed.

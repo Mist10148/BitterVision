@@ -20,6 +20,15 @@ from tests.test_reconstruction import result_for, request
 
 
 class MetricsTest(unittest.TestCase):
+    def test_summary_write_failure_still_closes_event_stream(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            metrics=PipelineMetrics(Path(temporary)/'run')
+            with patch.object(Path,'write_text',side_effect=OSError('storage unavailable')):
+                with self.assertRaises(OSError):
+                    metrics.finish(1)
+            self.assertTrue(metrics.closed)
+            self.assertTrue(metrics.stream.closed)
+
     def test_histogram_empty_quantiles_overflow_and_invalid_values(self):
         values = Distribution()
         self.assertIsNone(values.summary()['p95_upper_ms'])

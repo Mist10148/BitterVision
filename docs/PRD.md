@@ -28,6 +28,31 @@ The organizer materials supplied by the team are the source for competition obli
 
 ## 2. Project identity and ownership
 
+### Implemented prototype status — November 17, 2026
+
+The current local prototype uses MediaPipe Lite poses and per-person masks,
+conservative image-space tracking and timed hug evidence, immediate opaque cover,
+and a spawned Big-LaMa worker at a 320-pixel long-side cap in FP32. Its
+validity-tracked generated cache composes only inside the current effect support;
+unreconstructed support remains covered. Previews share the exact original source
+used by perception. Reset, manual camera reopen, obsolete work rejection and
+explicit failure retry are implemented. See [technical notes](TECHNICAL.md).
+
+Task 3.6's ten-minute controlled-observation soak measured 17.29 processed
+updates/s and 155 ms application-age p95. It bypasses actual pose estimation and
+does not establish representative full-pipeline targets or participant quality.
+Accepted cold reconstructions took roughly 9–13.5 seconds in measured cases,
+missing the provisional three-second target. FP16 failed model FFT compatibility;
+320/FP32 and provisional 2/2 boundary radii remain unchanged.
+
+Task 3.7 provides normal-detector recording, local human review, separate
+tuning/evaluation reports and settings/runtime freezes. Participant measurements,
+calibrated camera distance/angle, visual quality, independent event performance,
+and the no-empty-scene live demonstration still require actual trial evidence.
+The Check-in 3 document is a draft until human review and submission are recorded.
+These updates describe implementation progress; provisional targets elsewhere
+in this PRD remain targets. See [test evidence and limits](TEST_REPORT.md).
+
 **Project name:** BitterVision.
 
 **Tagline:** Because looking away was apparently too simple.

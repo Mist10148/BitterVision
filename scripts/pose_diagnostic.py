@@ -399,7 +399,8 @@ def _save_still(cv2, dashboard, sequence, run_id):
 def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, tracking=False,
                    hug_evidence=False, interaction=False, cover=False, operator=False, reconstruct=False, cover_config=None, long_side=320,
                    metrics=None, capture_factory=None, perception_factory=None, reconstruction_factory=None,
-                   control_source=None):
+                   control_source=None, on_capture=None, on_processed=None, on_key=None, trial_status=None,
+                   initial_sensitivity=1):
     clock_ns = clock_ns or time.perf_counter_ns
     cover_config = cover_config or CoverConfig()
     model_path = MODEL_PATHS[model_name]
@@ -419,6 +420,8 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
     last_processed_metadata = None
     operator = operator or reconstruct
     controls = OperatorControls() if operator else None
+    if controls is not None:
+        controls.request(initial_sensitivity)
     timing = OperatorTiming() if operator else None
     cover = cover or operator
     status = 0
@@ -532,7 +535,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
         cv2.namedWindow(window, cv2.WINDOW_AUTOSIZE)
         window_created = True
         if operator:
-            cv2.createTrackbar(TRACKBAR, window, 1, 2, controls.request)
+            cv2.createTrackbar(TRACKBAR, window, controls.requested, 2, controls.request)
         start_ns = clock_ns()
         if save_stills:
             print(
@@ -588,6 +591,8 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                     source_shape = shape
                     height, width = shape
                     metadata = FrameMetadata(capture_sequence, read_ns / 1e9, width, height, scene_generation)
+                    if on_capture is not None:
+                        on_capture(frame, metadata)
                     accepted = perception_worker.submit(PerceptionRequest(metadata, read_ns, frame))
                     if metrics is not None and not accepted:
                         metrics.event('perception_submission_declined', at_ns=read_ns)
@@ -745,6 +750,11 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                          f"worker discarded {perception_worker.discarded}")
                 cv2.putText(display_dashboard, label, (14, display_dashboard.shape[0] - 6), cv2.FONT_HERSHEY_SIMPLEX,
                             0.45, (240, 240, 240), 1, cv2.LINE_AA)
+            if trial_status is not None:
+                strip = np.full((48, display_dashboard.shape[1], 3), 24, np.uint8)
+                cv2.putText(strip, trial_status(), (10, 29), cv2.FONT_HERSHEY_SIMPLEX,
+                            .48, (240, 240, 240), 1, cv2.LINE_AA)
+                display_dashboard = np.vstack((display_dashboard, strip))
             cv2.imshow(window, display_dashboard if operator else _fit_dashboard(cv2, dashboard))
             key = cv2.waitKey(30 if reconstruct and capture is None else 1) & 0xFF
             if control_source is not None and key == 255:
@@ -786,11 +796,15 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                     metrics.displayed(tracked.metadata, reconstructor.covered if reconstructor is not None else covered,
                                       reconstructor, submitted_ns)
                     metrics.sample('main_processing_ms', (submitted_ns - processing_started_ns) / 1e6)
+                if on_processed is not None:
+                    on_processed(frame, display_dashboard, tracked, interaction_result, reconstructor, submitted_ns, controls)
                 last_dashboard = dashboard
                 last_display_read_ns = read_ns
 
             if metrics is not None and reconstructor is not None:
                 metrics.workers(perception_worker, reconstructor, submitted_ns)
+            if on_key is not None:
+                on_key(key, reconstructor)
             if active_interval and ready:
                 active_interval.add(sequence, read_ns, pose_count, mask_count, inference_ms, loop_ms, warmup)
             if key in SCENARIOS:

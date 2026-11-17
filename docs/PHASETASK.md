@@ -642,6 +642,16 @@ recording/physical trials. No scope/target revision or quality approval is
 inferred; Task 3.6 is not fully complete. Production remains 320/FP32 and 2/2
 dilation/feather.
 
+**November 17 audit during Task 3.7:** Reproduced a full controlled benchmark
+returning success with zero processed frames, confirmations and reconstructions.
+Benchmark success now requires two distinct submissions, plus confirmation and
+displayed reconstruction for controlled runs of at least 60 seconds. Real-model
+negative controls and short startup smokes keep appropriate expectations. Recovery
+is observed before checking the duration boundary, and summary write failure
+closes the metrics stream. Existing measurements remain preserved; all recorded
+baseline cases had actual processed frames and controlled reconstructions.
+The three representative/quality checks remain open pending participant trials.
+
 ### Task 3.7 — Validate integrated scenarios and prepare Check-in 3
 
 - [ ] Test sustained hugs at the documented distances and angles with multiple lighting/clothing examples inside the supported envelope.
@@ -649,10 +659,21 @@ dilation/feather.
 - [ ] Test uncovered-to-covered, covering-to-reconstructed, partial reconstruction, reset, and recovery from model failure.
 - [ ] Verify the no-empty-scene requirement by starting with participants already visible.
 - [ ] Record representative success and failure clips, settings, and actual measured performance.
-- [ ] Update the PRD/technical notes to reflect actual model choices, behavior, and limitations rather than the initial proposal alone.
-- [ ] Update AI disclosure with the actual assistance used in reconstruction, optimization, and tests.
+- [x] Update the PRD/technical notes to reflect actual model choices, behavior, and limitations rather than the initial proposal alone. Software status and representative-validation limits recorded November 17.
+- [x] Update AI disclosure with the actual assistance used in reconstruction, optimization, and tests. Actual participant/review/submission actions must be appended when performed.
 - [ ] Draft and human-review Check-in 3, highlighting whether stable replacement is achieved or still blocked.
 - [ ] Submit Check-in 3 by **November 22, 6:30 PM PHT** and record evidence.
+
+**November 17 software implementation:** Normal-detector capture/local review/
+reporting, a five-positive/ten-negative protocol per session, auxiliary recovery
+scenarios, bounded private recording and reviewed tuning freezes are implemented.
+The user selected three participants, two sessions, tuning fixes followed by
+independent evaluation, and local retention until manual deletion. Software/CUDA
+checks and locations are in the Task 3.7 test report. Participant readiness and
+actual setup details are requested before opening the camera; software evidence
+does not check off the five participant-trial items. Check-in 3 is drafted at
+`docs/checkins/2026-11-22.md`; human review and manual submission remain pending.
+Task 3.7 is 2/9 checked and remains in progress, with no Phase 3 exit claim.
 
 ### Phase 3 exit checklist
 

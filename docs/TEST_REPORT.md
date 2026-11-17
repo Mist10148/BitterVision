@@ -814,3 +814,113 @@ Task 3.4 remains 3/9 with all six visual/calibration checks deferred.
 Optional Triton and MediaPipe notices, and the expected experimental complex-half
 warning during the failed precision probe, did not prevent the listed checks.
 No source changes were committed automatically. Runtime outputs remain ignored.
+
+## Task 3.7 — validation tools and Task 3.6 audit — November 17, 2026
+
+Implemented the approved normal-detector capture/local-review/report workflow.
+The user selected three participants, two sessions totaling at least ten positive
+and twenty negative events, tuning fixes followed by independent evaluation, and
+private local retention until manual deletion. Participant readiness and actual
+near/far distances, lighting and anonymous clothing descriptions have been
+requested before camera launch. No participant trial or new camera session has
+occurred during software implementation; all current image evidence is synthetic.
+
+### Task 3.6 debugging
+
+A targeted reproduction replaced the diagnostic runner with a completed empty
+run. The prior 60-second controlled benchmark returned status 0 with zero
+processed frames, confirmations and accepted results. It now returns status 1
+with explicit validation failures. Every case needs two distinct processed
+submissions; controlled cases of at least 60 seconds additionally require
+confirmation and displayed reconstruction. Short startup smokes and legitimate
+no-person real-MediaPipe controls do not require positive events. Existing
+baseline cases retain their evidence: they contained processed frames and the
+controlled comparisons/soak displayed reconstruction.
+
+Recovery is now observed before the duration check, so a fresh accepted result
+at the deadline satisfies recovery. A regression covers that boundary. A
+summary-write failure now closes the numeric event stream, avoiding a leaked
+Windows file handle during cleanup. Timing target misses remain unchanged;
+benchmark process success is not a claim that every performance target passed.
+The existing GPU sampler's 250 ms interval is its configured wait; query overhead
+can extend actual spacing and short memory peaks can be missed.
+
+### Recording and local evidence
+
+Capture uses the normal MediaPipe, tracker, interaction rules, cover, cache and
+CUDA worker. v explicitly starts/stops recording, n advances cases while stopped,
+and normal controls remain available. Source/comparison sampling is capped at
+10 Hz per stream; a writer has at most two waiting owned samples. Recording
+starts without requiring a detected pair so missed detections can be preserved.
+Pre-recording sources cannot enter the clip. Clips stop at 60 seconds, sessions
+at 20 minutes, and exit during recording preserves an incomplete clip. Media
+write/observation failures stop recording; bounded writer teardown failure marks
+the recordings incomplete. Best-effort manifests preserve the failure where
+storage remains writable. Global telemetry/storage failure can still end the
+application through its error/cleanup path.
+
+Frames retain read timestamps, source IDs/dimensions and scene generation.
+Each saved comparison also retains its exact original PNG through
+`paired_source_path`, independently of the raw capture sampling schedule; both
+arrays are owned within the same bounded writer item.
+Processed observations retain actual sensitivity, state, confirmation generation,
+pair/trust, status and replacement/fallback counts. Git revision/dirty state and
+a runtime/dependency fingerprint identify the source; accepted model provenance
+remains in numeric metrics. Settings freezes require a full reviewed primary
+tuning set at one setting and unchanged runtime. Evaluation requires that freeze,
+initializes its sensitivity and rejects changed runtime/settings. A freeze does
+not certify output quality. Failure injection is restricted to the validation
+failure scenario, occurs on actual work, and never allocates excessive memory.
+
+Local review provides source/output switching, playback, frame stepping,
+annotation boundaries and pass/fail/unmeasured outcomes with human attribution.
+Reports exclude incomplete, missing-media, unreviewed and unmeasured evidence.
+Reviewed failures stay in denominators. One confirmation can satisfy one event;
+extra confirmations are false positives. Precision/recall and negative false
+triggers/minute have explicit denominators; auxiliary controls stay outside
+primary event metrics. Tuning/evaluation reports remain separate. Exports are
+timestamp-resampled MJPG review clips, never throughput evidence. No assistant
+inspection or external upload of participant images is part of this workflow.
+
+### Software verification
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Full regression suite | PASSED | Initial 217 tests in 56.830 seconds; final `python -m unittest discover -s tests -v` after exact source pairing: 217 tests in 55.671 seconds, exit 0. Logs: `outputs/task37-verification/tests.log` and `tests-final.log`. |
+| Benchmark audit and metrics | PASSED | Empty-run failure, expected milestone requirements, valid negative/short controls, recovery at deadline, summary failure cleanup, and existing cold/resident/invalidation/bounds checks. |
+| Recording, review and reports | PASSED | Preview-only suppression, metadata/pixel ownership, pending pre-record rejection, two-item queue saturation/drop counts, media failure, bounded blocked writer, interrupted clips, local review/annotation, timestamp-gap export, path confinement, event matching/denominators, exclusion, settings changes, full tuning freeze and runtime mismatch before camera launch. |
+| Callback integration | PASSED | Existing mocked full diagnostic checks now assert capture/processed/control callbacks, matching source metadata and source dimensions across all 27 iterations; existing defaults/cleanup still pass. |
+| Final real CUDA recording integration | PASSED | A 60-second controlled-observation headless run exited 0 in 60.317 seconds including cleanup: 948 delivered reads, 933 processed frames, 2 confirmations and 20 accepted/displayed reconstructions. Saved 402 raw original, 400 exact paired-original and 400 comparison PNGs, zero recording drops, bounded pipeline queues and clean writer shutdown. All 400 paired originals exist; all 395 pairs overlapping raw samples match by SHA-256. |
+| CLI, compilation, dependencies and whitespace | PASSED | Capture/review/report help, `compileall -q scripts tests`, `pip check`, and `git diff --check`, exit 0. |
+
+The final CUDA recording smoke uses injected observations and real local reconstruction.
+Its application-age p95 upper bound was 175 ms; this is a correctness smoke with
+recording overhead and headless submission, not representative latency evidence.
+The two first-replacement samples were 14,426.6 ms for cold startup and 77.7 ms
+for a later confirmation reusing valid cache. The cold request itself reported
+14,329 ms validated time. This is another explicit miss of the roughly three-second
+startup target; cache reuse must not obscure it.
+An earlier pre-pairing smoke processed 958 frames, displayed 21 accepted results,
+and saved 819 raw/comparison samples without drops. It had two confirmations end
+without replacement before a later event received resident results; that later
+354.1 ms sample was not cold-start performance. Both traces are retained.
+The synthetic session, driver and logs are under ignored
+`outputs/task37-verification/`; the machine-readable summary is `cuda-smoke.json`.
+The final trace is `cuda-smoke-3b18fe/` with log `cuda-smoke-final.log`; the earlier
+trace is `cuda-smoke-af5e8d/`. Exact original pairing was added after review found
+that independent raw/comparison sampling could omit a comparison's original.
+The first focused run found an incorrect test fixture field and floating-point
+rounding adding one exported frame; both were corrected before passing checks.
+
+### Completion and Check-in 3
+
+Task 3.6 remains 7/10: representative full detection/reconstruction measurement,
+quality-dependent tuning and representative PRD target evidence remain pending.
+Task 3.7 is 2/9: current PRD/technical documentation and AI disclosure are updated.
+Participant scenario evidence, reviewed success/failure clips, no-empty-scene
+demonstration, human Check-in review, and submission are not claimed.
+`docs/checkins/2026-11-22.md` is a concrete draft with actual software evidence,
+startup misses, unresolved participant quality, and explicit pending review and
+submission fields. The deadline remains November 22, 6:30 PM PHT. No external
+message or Git commit was made. A team member must review/post the draft and
+record the submission timestamp/reference before the final checkbox is checked.

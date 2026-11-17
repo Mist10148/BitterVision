@@ -853,8 +853,17 @@ class DiagnosticTest(unittest.TestCase):
             counter = iter(range(10000))
             clock = lambda: 1_000_000_000 + next(counter) * 25_000_000
             mp_stub = types.SimpleNamespace(Image=lambda **kw: kw, ImageFormat=types.SimpleNamespace(SRGB="rgb"))
-            self.assertEqual(run_diagnostic(0, "full", False, cv2, mp_stub, np, clock_ns=clock, reconstruct=True), 0)
+            capture_hook, processed_hook, key_hook = Mock(), Mock(), Mock()
+            self.assertEqual(run_diagnostic(0, "full", False, cv2, mp_stub, np, clock_ns=clock, reconstruct=True,
+                on_capture=capture_hook, on_processed=processed_hook, on_key=key_hook), 0)
             self.assertEqual(capture.read.call_count, 27)
+            self.assertEqual(capture_hook.call_count, 27)
+            self.assertEqual(processed_hook.call_count, 27)
+            self.assertEqual(key_hook.call_count, 27)
+            for call in processed_hook.call_args_list:
+                frame, comparison, tracking, interaction, owner, submitted, controls = call.args
+                self.assertEqual(tracking.metadata, interaction.metadata)
+                self.assertEqual(frame.shape[:2], (tracking.metadata.height, tracking.metadata.width))
             self.assertEqual(worker.submit.call_count, 1)
             self.assertEqual(sum("snapshot" in call.args[0] for call in windows.call_args_list), 1)
             self.assertEqual(sum("operator" in call.args[0] for call in shown.call_args_list), 27)
