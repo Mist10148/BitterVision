@@ -232,3 +232,16 @@ operator review supplies visual conclusions. No participant media has been used
 or uploaded during software implementation, and no sub-agents were used.
 Actual trial outcomes, human review and submission must be appended when they
 occur. No automatic commit or external check-in message is authorized or claimed.
+
+## Repository review, Check-in 2 draft, and discarded duplicate cache — November 14–17, 2026 (PHT)
+
+Claude Code (Anthropic), at one team member's request, reviewed the repository
+and phase checklist on a development PC whose checkout was still at `54ac03e`,
+and drafted `docs/checkins/2026-11-15-checkin-2.md` from the evidence recorded
+at that commit. It also installed Python 3.12.10 with a CPU-only test
+environment on that PC and wrote a separate background cache/compositing
+implementation (161 local tests passed). That code duplicated the team's own
+Tasks 3.1–3.3 work already pushed on November 15–16, so it was **not merged**;
+it remains only on the local branch `backup/claude-cache-2026-11-16`. The
+check-in draft is marked as a superseded snapshot. No camera, GPU inference,
+participant media, or sub-agents were used. Human review of the draft pending.
