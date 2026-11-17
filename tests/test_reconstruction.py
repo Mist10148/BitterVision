@@ -184,7 +184,9 @@ class ContractTest(unittest.TestCase):
         mask[12:70, 51:120] = 1
         req = ReconstructionRequest(1, FrameMetadata(1, 1., 173, 101), 1, (1, 2), 'partial', frame, mask, time.monotonic())
         engine = LamaEngine.__new__(LamaEngine)
-        engine.case_type, engine.loaded = CaseInput, None
+        engine.case_type, engine.loaded = CaseInput, Mock()
+        engine.loaded.torch.cuda.max_memory_allocated.return_value = 100
+        engine.loaded.torch.cuda.max_memory_reserved.return_value = 200
         engine.provenance, engine.load_ms, engine.warmup_ms = {'model': 'test'}, 1, 1
         def run(case, size, *args):
             prepared = resize_and_pad(case.image_rgb, case.mask_gray, size, cv2, np)
@@ -361,6 +363,7 @@ class WorkerTest(unittest.TestCase):
         self.assertIsNone(worker.close())
         self.assertLess(time.monotonic() - before, 2.1)
         self.assertFalse(worker.submit(request(2)))
+        self.assertEqual(worker.statistics['active'], 0)
 
     def test_oom_latches_across_scene_changes_until_explicit_retry(self):
         worker = self.worker(engine_factory=OutOfMemoryEngine)

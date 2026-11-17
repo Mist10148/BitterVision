@@ -646,3 +646,171 @@ The first worker-focused run exceeded the existing 10-second synthetic-child tes
 ### Completion boundary
 
 Task 3.5's ten implementation/check items have software evidence, with synthetic scene changes and injected failures labeled above. Physical operating-envelope validation and human review remain pending. Task 3.4 remains 3/9 checked, with all six visual/calibration items awaiting actual recording/review. No recorded participant evidence or calibrated boundary setting was fabricated.
+
+## Task 3.6 — pipeline measurements and Task 3.5 audit — November 17, 2026
+
+Implemented the user's approved software-fixture measurement plan. No camera
+was opened and no participant media was processed or saved. Recording, physical
+scene validation, representative detection/quality, and human review remain
+deferred. The normal production defaults remain Lite, 320-pixel LaMa long side,
+FP32, and dilation/feather 2/2. No target or scope revision was approved.
+
+### Method and environment
+
+The local `.venv-repro` environment used Python 3.12.10, MediaPipe 1.2.2,
+PyTorch 2.12.1+cu132/CUDA 13.2, NumPy 2.5.4, OpenCV 5.0.0.93, and the RTX 4050
+Laptop GPU. LaMa source/checkpoint remain the pinned Task 3.1 artifacts; each
+successful result records hashes, precision, device and process provenance.
+No dependencies changed. Cases ran sequentially without simultaneous test runs.
+
+```powershell
+& .\.venv-repro\Scripts\python.exe -u -m scripts.benchmark_pipeline --mode suite --output outputs/task36-verification/measured
+```
+
+The deterministic source offers a 640×480 profile at 30 fps, with approach,
+sustained hug geometry, movement, separation and a bystander interval every
+minute. Controlled cases inject pose/mask observations but use production
+tracking, interaction rules, cover, controller/cache, spawned CUDA inference,
+and native OpenCV windows. They exclude MediaPipe estimation cost. Resolution
+cases share the offered source/observations/settings, although backpressure
+changes delivered ticks. The real-MediaPipe synthetic control found no people;
+its reconstruction and event delays are unmeasured, not zero.
+
+Application age runs from completed source read to submission/event pumping,
+excluding sensor buffering and physical screen presentation. Distinct rate uses
+first/last processed submission, with a separate whole-run rate in JSON.
+Redraws do not count as new frames. Quantiles below are conservative 1 ms
+histogram upper bounds over the full run, including startup. Device-wide memory
+was sampled at 250 ms and can miss brief peaks; framework peaks are per request.
+Framework peaks reset after warm-up and exclude transient loading/warm-up
+allocations; device sampling includes that interval.
+
+### Sequential resolution comparisons
+
+| Case / requested duration | Delivered reads | Distinct processed | Processed/s | Age p95 (ms) | Cover p95 (ms; samples) | Request-to-usable p95 / max (ms) | Accepted results |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Real MediaPipe synthetic control / 30 s | 845 | 695 | 26.64 | 88 | Unmeasured | Unmeasured | 0 |
+| Controlled 256 / 60 s | 997 | 988 | 16.54 | 172 | 78; 2 | 439 / 438.1 | 19 |
+| Controlled 320 / 60 s | 989 | 979 | 16.40 | 169 | 62; 1 | 514 / 9,015.6 | 20 |
+| Controlled 512 / 60 s | 1,000 | 984 | 16.48 | 173 | 65; 1 | 8,978 / 8,977.8 | 17 |
+
+The histogram upper bound may exceed an exact maximum by less than 1 ms.
+Successful validated resident request p95 was 312/392/484 ms at 256/320/512
+using the baseline's process-group heuristic. First confirmation-to-replacement
+was 9,014.3 ms at 320 and 8,980.5 ms at 512, missing the provisional roughly
+3-second startup target. An aggregate request p95 can hide that miss (as at
+320); startup and first-event delays must be reviewed separately.
+
+At 256, one confirmation ended before replacement; a later confirmation reused
+the now-resident process and reached replacement in 354.1 ms. Its first accepted
+result took only 203 ms despite a 9,531 ms process load and 1,547 ms warm-up.
+That is not a successful cold-start latency measurement. The original baseline
+summary field `cold_reconstruction_validated_ms` meant first accepted per PID
+and misclassified this resident result. Instrumentation was corrected after
+the baseline: actual engine request index now identifies cold/resident work,
+first accepted per process is separate, and unavailable indices are labeled
+unknown. Original evidence is preserved with this limitation explicitly noted.
+
+| Controlled size | Sampled device peak used / minimum free (MiB) | Framework peak allocated / reserved (bytes) |
+| --- | --- | --- |
+| 256 | 2,177 / 3,744 | 252,877,824 / 268,435,456 |
+| 320 | 2,248 / 3,673 | 281,010,688 / 337,641,472 |
+| 512 | 2,422 / 3,499 | 391,945,216 / 520,093,696 |
+
+The device reported 6,141 MiB total. These are device-wide observed samples,
+including other processes, and leave substantial sampled headroom in these
+fixtures. They do not establish headroom under representative full detection or
+other concurrent workloads. Lower resolution produced no material throughput
+gain in this single comparison; no model, scheduling, resolution, or quality
+tradeoff was adopted from these data.
+
+### Ten-minute soak and recovery controls
+
+The 320-pixel native-window soak completed in 600.319 seconds including cleanup,
+delivering 10,391 reads and 10,368 distinct processed frames: 17.29 updates/s.
+It recorded 15 confirmations and 82 accepted/displayed reconstructions.
+Application-age median/p95/max were 128/155/213.35 ms; confirmation-to-cover p95
+was 82 ms across 15 events. Request-to-usable median/p95/max were
+293/471/8,765.59 ms. Confirmation-to-first-replacement p95 was 8,765 ms, again
+missing the roughly 3-second target. Valid same-scene cache can satisfy later
+confirmations immediately, so this distribution mixes cold and cache reuse.
+
+All observed active/pending/completion slots stayed at or below one. Full
+30-second age-p95 windows ranged 143–194 ms, with first/last full windows
+154/145 ms; input age did not steadily grow. Maximum sampled controller pending
+age was 187.7 ms. The perception worker recorded 14 pending replacements and
+one discarded completion. Reconstruction completed 92 jobs, discarding eight
+obsolete completions; the controller replaced 70 pending snapshots. Final
+workers reported all slots empty. Sampled GPU peak/minimum-free remained
+2,248/3,673 MiB, with framework peaks matching the 320 case.
+
+Scripted controls exercised reset at 100/340 s, disable/re-enable at 160/163 and
+460/463 s, and synthetic same-index camera reopen at 220 s. This is no evidence
+of physical camera reconnection. The original request-ID-7 fault did not fire
+because pending IDs can be superseded. The soak therefore verifies controls and
+sustained bounds, not an injected inference failure. The harness was corrected
+to inject once on its third actual engine invocation, with a shared flag across
+restarts. It now fails a fault case unless injection, explicit reset, and fresh
+accepted reconstruction all occur; queue-bound violations and early exit also
+fail a case.
+
+A separate 60-second corrected fault case injected `OutOfMemoryError` without
+attempting an allocation and performed explicit reset. It correctly exited 1
+because separation/expiry preceded a fresh accepted result. This is incomplete
+recovery evidence, not a passing trial. A 90-second check allows a subsequent
+interaction to verify recovery; its result is recorded below.
+
+The 90-second corrected check passed (exit 0, 90.346 seconds with cleanup):
+1,497 reads, 1,484 distinct processed frames, one injected reconstruction error,
+explicit scripted r reset, and three accepted/displayed results. A fresh result
+was accepted in the next interaction after failure, from a restarted worker.
+The report records `fault_exercised`, `explicit_fault_reset`, and
+`fault_recovered` all true, with every queue bound respected. Actual request
+indices correctly distinguish the accepted 13,500 ms cold request from two
+281 ms resident requests; the first accepted result after restart was resident
+because that process's first work had become obsolete. This verifies recovery
+and classification, without changing the observed cold-start target miss.
+
+### Precision investigation
+
+The isolated local probe completed its FP32 baseline at 320×240 in 551.655 ms.
+FP16 autocast then failed with `RuntimeError` from cuFFT: the model attempted
+half-precision FFT on signal shape [30, 40], whose dimensions are not powers of
+two. Compatibility is false; precision was not adopted and no output-error or
+quality comparison is claimed for the failed operation. Load/baseline failure
+is reported separately from incompatibility and exits nonzero. No upstream FFT
+implementation, architecture, checkpoint, or production precision was changed.
+
+### Task 3.5 audit and evidence locations
+
+Both workers now clear active-job metadata only after confirmed final teardown.
+Existing cleanup assertions check empty active slots. A new spawned-process
+regression forces quarantine, verifies retry cannot replace a surviving process,
+confirms its exit, then explicitly resets and processes a fresh source.
+Physical camera/lighting/moving-background and participant checks remain open.
+
+Numeric event traces and summaries are under ignored
+`outputs/task36-verification/measured/20261117-110443-691583/`, with the suite log
+at `outputs/task36-verification/suite.log`. Native/headless smoke runs are under
+`native-smoke/` and `smoke/`; corrected failure/recovery cases are under
+`recovery/` and `recovery90/`, in the same verification root. No media is stored
+by the benchmark. Reusable measurement code and regressions are tracked.
+
+Task 3.5 retains ten checked software items. Task 3.6 has seven qualified
+software items checked; representative full-pipeline measurements,
+quality-dependent tuning, and representative PRD validation remain open.
+Task 3.4 remains 3/9 with all six visual/calibration checks deferred.
+
+### Final software verification
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Full regression suite | PASSED | `python -m unittest discover -s tests -v`: 201 tests in 54.484 seconds, exit 0. Log: `outputs/task36-verification/tests.log`. |
+| Metrics/benchmark regressions | PASSED | Empty/overflow histograms, redraw deduplication, confirmation/usable-display boundaries, bounded windows/memory, fixture alignment, slot violations, first-accepted resident classification, once-only executed-call fault, and probe load-failure reporting. Included in the full suite. |
+| Task 3.5 audit | PASSED | Existing recovery/lifecycle tests plus quarantined real-child exit/reset/restart and closed-worker active-slot assertions. Included in the full suite. |
+| Native/headless smoke and measurements | PASSED | Three-second native and twelve-second headless smokes; sequential baseline suite and 600-second soak exited 0. Corrected 90-second fault/recovery case exited 0; incomplete 60-second case is labeled above. |
+| CLI, compilation, dependency and whitespace | PASSED | Benchmark and diagnostic help, `compileall -q scripts tests`, `pip check` and `git diff --check`, exit 0. |
+
+Optional Triton and MediaPipe notices, and the expected experimental complex-half
+warning during the failed precision probe, did not prevent the listed checks.
+No source changes were committed automatically. Runtime outputs remain ignored.

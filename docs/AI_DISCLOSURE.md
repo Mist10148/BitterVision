@@ -194,3 +194,24 @@ The final full 180-test suite passed. A real CUDA comparison used three identica
 OpenAI Codex implemented the approved manual camera recovery, scene invalidation, explicit inference retry, confirmed-exit process teardown, error latching, operator help, and regression checks. Task 3.4 auditing found and fixed deadline enforcement that could submit work after expiry. Affected artifacts include reconstruction/perception workers, diagnostic/operator code, the shared lifecycle helper, calibration code, associated tests, README, phase checklist, technical notes, and this report.
 
 Verification passed 190 tests and real local CUDA checks for obsolete results, reset, resident serialization, confirmed shutdown, fresh-worker restart, and cached/per-frame replay. Scene/camera outcomes were synthetic or mocked and memory exhaustion was injected. No camera was opened, no participant images were processed or saved, and no sub-agents were used in this task. Only a synthetic operator render was visually inspected. Physical scene/camera trials, participant calibration, and human review remain pending. Commands, results, timing samples, test-wait adjustment, and limitations are recorded in the Task 3.5 test report.
+
+## Task 3.6 measurements and Task 3.5 audit — November 17, 2026 (PHT)
+
+OpenAI Codex implemented the approved numeric telemetry and software benchmark
+workflow, worker/counter instrumentation, bounded GPU sample retention,
+resolution comparisons, ten-minute soak, isolated precision compatibility probe,
+regressions, and documentation. The Task 3.5 audit also fixed active-job metadata
+remaining after confirmed teardown and added a quarantined-process recovery
+regression. The user selected software fixtures, a ten-minute soak, and deferred
+recording/physical validation.
+
+Verification uses constructed images/poses/masks, real local MediaPipe on a
+synthetic control, real spawned CUDA reconstruction, and native OpenCV submission
+windows. Controlled observations bypass actual pose estimation and do not
+establish participant quality or representative end-to-end targets. No camera
+was opened, participant media processed/saved/uploaded, or sub-agents used.
+Production model precision/resolution and boundary defaults remain unchanged.
+Actual counts, timing samples, failed compatibility checks, fault-injection
+correction, and completion limits are recorded in the Task 3.6 test report.
+Participant calibration, representative performance, and human review remain
+pending. No team approval or target revision is fabricated.

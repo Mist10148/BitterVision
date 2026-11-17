@@ -281,3 +281,64 @@ In `--reconstruct` mode, initial-open/read failure releases the capture and clea
 Current reconstruction errors latch across interactions and scene keys. Model-load, invalid-output, timeout, and injected memory exhaustion use the same error/status path. Current-frame cover and valid same-scene cache remain usable where identity/masks permit; uncertain identities suppress the effect immediately. The existing timestamp-based release delay bounds interaction state after loss, and the display's age limit bounds held comparisons when fresh perception stops.
 
 Task 3.4's replay now checks its deadline after mask preparation and immediately before controller updates, preventing expired work from entering inference. The corrected regression verifies prior output survives and worker submission is untouched. Participant calibration and local visual review remain deferred.
+
+### Task 3.6 measurement contract — November 17, 2026
+
+`PipelineMetrics` is opt-in on `run_diagnostic` and the camera CLI's
+`--metrics-output`. It streams numeric events to JSONL and atomically replaces a
+JSON summary at shutdown. It retains no image history. Full-run timing
+distributions use 1 ms upper-bound histogram bins capped at 120,000 ms; overflow
+counts and exact maxima remain visible, and an overflowing percentile is null.
+Only the newest 120 thirty-second windows are retained, while full-run counts
+and histograms remain intact. Duplicate UI redraws add no processed samples.
+
+Distinct processed rate is `(count - 1) / (last submission - first submission)`;
+whole-run rate additionally includes startup and teardown. Capture reads count
+application deliveries, separately from the benchmark source's offered 30 fps.
+Application age starts after a successful capture read and ends after OpenCV
+submission/event pumping. Sensor buffering and physical presentation are outside
+this boundary. Stage timings include source/perception transport, tracking,
+rules, cover, controller/composition, operator rendering and main processing.
+Rules timing also includes any enabled diagnostic evidence rendering.
+
+Confirmation-to-cover ends at the first distinct submitted frame with positive
+cover alpha. Request-to-usable-display ends when accepted generated support
+intersects the current replacement mask; full replacement is not required.
+Invalidations/endings without replacement are counted instead of silently
+assigning a zero delay. Failed requests have separate error records and do not
+enter successful reconstruction latency distributions. Actual engine request
+index identifies cold versus resident work; the first accepted result per PID
+is reported separately and may already be resident. Load/warm-up is recorded once
+per observed PID, including when its cold result was discarded. Model startup
+or work invalidated before acceptance is still visible in worker counters but
+does not become a successful latency sample.
+
+Workers expose locked slot/cumulative statistics. The metrics collector checks
+each active, pending and completion slot against its one-item bound. Controller
+pending replacement and age are also recorded. Device-wide GPU samples are
+taken at 250 ms and may miss short peaks. Bounded sample retention preserves
+full-run peak use/minimum free memory. Per-request CUDA framework peak allocated
+and reserved memory are recorded in LaMa provenance, together with worker PID.
+Those framework peaks reset after initialization/warm-up and exclude their
+transient allocations; device-wide sampling spans startup as well as inference.
+
+`benchmark_pipeline.py` injects a paced synthetic source and either real
+MediaPipe or deterministic pose/mask observations into the application entry
+point. Controlled observations bypass MediaPipe cost; they are not detection
+benchmarks. Source ticks drive approach, sustained interaction, movement,
+separation and bystander intervals. All resolution cases use the same offered
+source/observation profile and settings, although backpressure changes which
+ticks are delivered. The real-MediaPipe synthetic control can produce no people,
+so reconstruction is unmeasured there. Native display submission is the default;
+headless runs are explicitly labeled proxies. No real camera or recording is
+used by this benchmark.
+
+The isolated FP16 probe uses the pinned model and production 320-pixel shape,
+retains FP32 baseline/provenance, and records incompatibility rather than
+changing upstream FFT operations or adopting mixed precision. Production remains
+320/FP32, with dilation/feather 2/2, pending representative scene quality review.
+
+The Task 3.5 audit additionally clears active-job metadata only after confirmed
+process exit during teardown. A real spawned-process regression covers a
+quarantined worker refusing replacement, confirmed exit, explicit reset, and
+successful fresh work. Physical camera and scene validation remains deferred.

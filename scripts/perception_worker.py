@@ -105,12 +105,15 @@ class PerceptionWorker:
         self._quarantined = False
         self.error = None
         self.replaced = self.discarded = 0
+        self.submitted = self.started = self.completed = self.failures = 0
+        self.cancelled = 0
         self._thread = threading.Thread(target=self._bridge, name="perception-ipc", daemon=True)
         self._thread.start()
 
     def invalidate(self, *, retry=False):
         with self._condition:
             self._epoch += 1
+            self.cancelled += int(self._pending is not None)
             self._pending = self._completion = None
             if retry and (not self._quarantined or process_exited(self._process)):
                 self.error = None
@@ -126,6 +129,7 @@ class PerceptionWorker:
             if self.error or self._stop.is_set():
                 return False
             self._last_submitted = m
+            self.submitted += 1
             self.replaced += self._pending is not None
             self._pending = request
             self._condition.notify()
@@ -143,6 +147,15 @@ class PerceptionWorker:
                 self._last_returned = m
             return result
 
+    @property
+    def statistics(self):
+        with self._condition:
+            return dict(active=int(self._active is not None), pending=int(self._pending is not None),
+                        completion=int(self._completion is not None), submitted=self.submitted,
+                        started=self.started, completed=self.completed, failures=self.failures,
+                        replaced=self.replaced, discarded=self.discarded, cancelled=self.cancelled,
+                        pending_age_ms=max(0,(time.perf_counter_ns() - self._pending.read_ns) / 1e6) if self._pending is not None else 0)
+
     def _bridge(self):
         ctx = mp.get_context("spawn")
         process = requests = responses = None
@@ -154,6 +167,7 @@ class PerceptionWorker:
                         break
                     request, self._pending = self._pending, None
                     self._active, epoch = request, self._epoch
+                    self.started += 1
                 error, payload = None, None
                 try:
                     started = time.monotonic()
@@ -199,6 +213,8 @@ class PerceptionWorker:
                 result = PerceptionResult(request, perception, inference_ms, completed_ns, error)
                 with self._condition:
                     self._active = None
+                    self.completed += 1
+                    self.failures += error is not None
                     if epoch == self._epoch:
                         self.discarded += self._completion is not None
                         self._completion = result
@@ -218,10 +234,14 @@ class PerceptionWorker:
             if stop_process(process):
                 close_channels(requests, responses)
                 self._process = None
+                with self._condition:
+                    self.cancelled += int(self._active is not None)
+                    self._active = None
 
     def close(self):
         self._stop.set()
         with self._condition:
+            self.cancelled += int(self._pending is not None)
             self._pending = self._completion = None
             self._condition.notify_all()
         self._thread.join(timeout=2)

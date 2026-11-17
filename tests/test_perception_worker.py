@@ -122,6 +122,29 @@ class PerceptionWorkerTest(unittest.TestCase):
         began = time.monotonic()
         self.assertIsNone(worker.close())
         self.assertLess(time.monotonic() - began, 2)
+        self.assertEqual(worker.statistics['active'], 0)
+
+    def test_quarantined_worker_recovers_after_confirmed_exit(self):
+        from unittest.mock import patch
+        ctx = mp.get_context('spawn')
+        started, release = ctx.Event(), ctx.Event()
+        worker = self.worker(timeout=60, engine_factory=partial(BlockedEngine, started, release))
+        worker.submit(request())
+        self.assertTrue(started.wait(15))
+        with patch('scripts.perception_worker.stop_process', return_value=False):
+            worker.timeout = .01
+            result = wait_result(worker)
+            self.assertIn('replacement blocked', result.error)
+            worker.invalidate(retry=True)
+            self.assertFalse(worker.submit(request(2)))
+        process = worker._process
+        process.terminate()
+        process.join(timeout=2)
+        self.assertFalse(process.is_alive())
+        worker.timeout = 60
+        worker.invalidate(retry=True)
+        self.assertTrue(worker.submit(request(2)))
+        self.assertIsNone(wait_result(worker).error)
 
     def test_spawn_failure_has_completion_and_clean_shutdown(self):
         from unittest.mock import patch

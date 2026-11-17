@@ -293,6 +293,38 @@ Then compare feather 1/2/3 at the selected dilation, followed by cached versus i
 
 Reports retain source indices, settings, provenance, request counts, adapter/total timing, GPU memory samples, masks, outputs, and shared generated-interior pixel changes. The first request includes cold worker/model startup; compare adapter work and request counts separately from that startup. Shared-interior differences are a stability proxy influenced by context and mask changes, with no hidden-background ground truth. Replay is offline and does not measure live latency. Repeat the selected settings at a second actual camera resolution when supported. The direct switch remains the default; a timed reveal is conditional on an observed need and successful review.
 
+### Pipeline measurements (Task 3.6)
+
+Run the software benchmark without opening a camera:
+
+```powershell
+& .\.venv-repro\Scripts\python.exe -m scripts.benchmark_pipeline --mode suite
+```
+
+The suite runs sequentially: a 30-second real-MediaPipe synthetic control,
+60-second controlled-observation comparisons at 256/320/512, a 10-minute
+320-pixel recovery soak, and an isolated FP16 compatibility probe. Controlled
+observations bypass pose estimation and use constructed masks; they exercise
+the real tracker, interaction rules, composition, spawned CUDA generator, and
+native OpenCV previews. They cannot establish participant detection or image
+quality. Keep the windows open until the suite exits; q ends a case early.
+Use `--mode controlled --seconds 60 --long-side 320` for a shorter case, or
+`--headless` for an explicitly labeled display-submission proxy.
+Use `--mode controlled --seconds 90 --faults` for a separate injected-error check;
+success requires the error, explicit scripted reset, and a fresh accepted result.
+
+Each case writes numeric `events.jsonl` and `summary.json` under a unique ignored
+`outputs/task36/` directory. Reports include full-run histogram percentiles,
+distinct processed rate, application frame age, cover/reconstruction delays,
+worker counters, queue bounds, 30-second windows, and GPU memory. Cold startup
+is included and reported separately from resident work. No frames are saved.
+For a separately arranged live trial, add `--metrics-output outputs/MY_NEW_RUN`
+to the normal `pose_diagnostic.py --reconstruct` command. That directory must
+not already exist. `--long-side` changes reconstruction cost; 320 and FP32 remain
+the defaults pending representative quality review. Application timing excludes
+sensor buffering and physical display latency. See [measured results and open
+validation](docs/TEST_REPORT.md).
+
 ### LaMa checkpoint and inpainting experiment (Task 1.5)
 
 The Task 1.2 import probe failed on November 6, 2026 with `ModuleNotFoundError: No module named 'albumentations'`. Its `bin/predict.py` also explicitly selects CPU and imports the research prediction/training-data stack. Task 1.5 instead loads only the upstream FFC generator architecture from the pinned source checkout and the generator weights from the checkpoint. This uses the existing `.venv` packages and does not install the legacy LaMa requirements or a second OpenCV provider. The old import failure remains in the [Task 1.2 checklist evidence](docs/PHASETASK.md).

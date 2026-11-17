@@ -81,9 +81,12 @@ class RunLog:
 class GpuSampler:
     """Sample device-wide memory without changing other GPU processes."""
 
-    def __init__(self, interval_seconds=0.25):
+    def __init__(self, interval_seconds=0.25, max_samples=None):
+        from collections import deque
         self.interval_seconds = interval_seconds
-        self.samples = []
+        self.samples = deque(maxlen=max_samples) if max_samples is not None else []
+        self.sample_count = 0
+        self.peak_used = self.minimum_free = None
         self.error = None
         self._stop = threading.Event()
         self._thread = None
@@ -122,7 +125,11 @@ class GpuSampler:
 
     def _sample(self):
         try:
-            self.samples.append((time.perf_counter(), self.snapshot()))
+            value = self.snapshot()
+            self.samples.append((time.perf_counter(), value))
+            self.sample_count += 1
+            self.peak_used = max(self.peak_used or 0, value['used_mib'])
+            self.minimum_free = value['free_mib'] if self.minimum_free is None else min(self.minimum_free, value['free_mib'])
         except Exception as exc:  # Device-wide sampling is optional on WDDM/driver variants.
             self.error = f"{type(exc).__name__}: {exc}"
             self._stop.set()
@@ -149,10 +156,10 @@ class GpuSampler:
             return f"unavailable ({self.error or 'no samples'})"
         values = [sample for _, sample in self.samples]
         return (
-            f"samples={len(values)} interval={self.interval_seconds * 1000:.0f}ms "
+            f"samples={self.sample_count} interval={self.interval_seconds * 1000:.0f}ms "
             f"total_mib={values[0]['total_mib']} "
-            f"observed_used_mib_max={max(value['used_mib'] for value in values)} "
-            f"observed_free_mib_min={min(value['free_mib'] for value in values)}"
+            f"observed_used_mib_max={self.peak_used} "
+            f"observed_free_mib_min={self.minimum_free}"
         )
 
 

@@ -611,20 +611,36 @@ The user deferred physical camera/lighting/moving-object and participant trials.
 This completes the software recovery work, while physical operating-envelope
 validation and human review remain pending. See the Task 3.5 test report.
 
+**November 17 Task 3.5 audit:** Confirmed-exit teardown now clears stale active-job
+metadata in both workers. A spawned-process regression additionally verifies
+quarantine blocks replacement until exit is confirmed, followed by explicit
+retry and successful fresh work. Existing recovery checks are rerun with the
+Task 3.6 suite. Physical camera/scene and participant checks remain deferred.
+
 ### Task 3.6 — Measure and tune the integrated pipeline
 
 - [ ] Benchmark the full pipeline with all chosen components active, not just isolated model inference.
-- [ ] Record capture rate, distinct processed-frame rate, frame age, event-to-cover delay, reconstruction latency, and dropped/replaced work.
-- [ ] Record peak total GPU use and framework memory, leaving practical headroom for display/driver/other processes.
-- [ ] Compare supported processing resolutions using the same clip, masks, settings, and measurement method.
+- [x] Record capture rate, distinct processed-frame rate, frame age, event-to-cover delay, reconstruction latency, and dropped/replaced work. Software fixtures; application timing proxies.
+- [x] Record peak total GPU use and framework memory, leaving practical headroom for display/driver/other processes. Sampled device peaks and request framework peaks; representative load remains pending.
+- [x] Compare supported processing resolutions using the same clip, masks, settings, and measurement method. Identical offered synthetic source/observation profiles at 256/320/512; delivered ticks vary with backpressure.
 - [ ] Reduce resolution/model cost or scheduling frequency only when the measured quality remains acceptable.
-- [ ] Test reduced precision only if compatible with the actual model's operations and output; compare errors/quality before adopting it.
-- [ ] Confirm queues remain bounded and input age does not grow steadily during repeated interactions.
+- [x] Test reduced precision only if compatible with the actual model's operations and output; compare errors/quality before adopting it. Isolated compatibility probe; FP32 retained.
+- [x] Confirm queues remain bounded and input age does not grow steadily during repeated interactions. Ten-minute controlled software soak; representative scene validation pending.
 - [ ] Measure provisional PRD targets: 15 processed updates/second, p95 display delay at or below 250 ms, p95 confirmed-event-to-cover below 100 ms, and first reconstruction near 3 seconds.
-- [ ] Label any timing proxy or measurement limitation; do not claim sensor-to-screen accuracy from application timestamps alone.
-- [ ] Record targets missed, tuning attempted, remaining limits, and any explicit team-approved scope/target revision.
+- [x] Label any timing proxy or measurement limitation; do not claim sensor-to-screen accuracy from application timestamps alone.
+- [x] Record targets missed, tuning attempted, remaining limits, and any explicit team-approved scope/target revision.
 
 **Done when:** The selected settings are based on full-pipeline measurements, and claims match those measurements.
+
+**November 17 software measurement work:** Numeric telemetry, deterministic
+benchmarking, resolution comparisons, a ten-minute soak, and an isolated precision
+probe are implemented. See the Task 3.6 test report for measured samples and missed
+startup targets. Seven items have qualified software evidence. Full integration
+on representative detections, quality-dependent tuning, and representative PRD
+target validation remain open. The user selected software fixtures and deferred
+recording/physical trials. No scope/target revision or quality approval is
+inferred; Task 3.6 is not fully complete. Production remains 320/FP32 and 2/2
+dilation/feather.
 
 ### Task 3.7 — Validate integrated scenarios and prepare Check-in 3
 

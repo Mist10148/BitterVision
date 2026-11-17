@@ -6,6 +6,7 @@ import argparse
 from dataclasses import dataclass, replace
 import math
 import multiprocessing as mp
+import os
 from pathlib import Path
 import queue
 import threading
@@ -110,7 +111,7 @@ class LamaEngine:
         self.run_request, self.case_type = run_request, CaseInput
         _, config_path, checkpoint_path = model_paths(Path(__file__).resolve().parents[1] / '.models' / 'big-lama')
         torch = self.loaded.torch
-        self.provenance = dict(model='Big-LaMa', config_sha256=sha256_file(config_path),
+        self.provenance = dict(model='Big-LaMa', process_id=os.getpid(), config_sha256=sha256_file(config_path),
             checkpoint_sha256=sha256_file(checkpoint_path), source_revision=EXPECTED_LAMA_COMMIT,
             torch=torch.__version__, cuda=torch.version.cuda, device=str(self.loaded.device),
             device_name=torch.cuda.get_device_name(self.loaded.device), precision='float32',
@@ -128,6 +129,8 @@ class LamaEngine:
         self.warmup_ms = (time.monotonic() - started) * 1000
 
     def __call__(self, request, config):
+        self.request_count = getattr(self, 'request_count', 0) + 1
+        self.loaded.torch.cuda.reset_peak_memory_stats(self.loaded.device)
         image = cv2.cvtColor(request.frame, cv2.COLOR_BGR2RGB)
         mask = request.mask.astype(np.uint8) * 255
         case = self.case_type("worker_snapshot", Path("memory-source"), Path("memory-mask"), image, mask)
@@ -142,7 +145,11 @@ class LamaEngine:
         transform = dict(source=size, resized=(prepared.width, prepared.height),
             padded=(prepared.padded_width, prepared.padded_height),
             scale=(prepared.width / size[0], prepared.height / size[1]), padding=(0, 0, prepared.padded_width - prepared.width, prepared.padded_height - prepared.height))
-        return request.frame.copy(), prediction, *size, elapsed, generated, transform, self.provenance, self.load_ms, self.warmup_ms
+        provenance = dict(self.provenance,
+            engine_request_index=self.request_count,
+            peak_allocated_bytes=self.loaded.torch.cuda.max_memory_allocated(self.loaded.device),
+            peak_reserved_bytes=self.loaded.torch.cuda.max_memory_reserved(self.loaded.device))
+        return request.frame.copy(), prediction, *size, elapsed, generated, transform, provenance, self.load_ms, self.warmup_ms
 
 
 def _child(requests, responses, engine_factory):
@@ -206,6 +213,8 @@ class ReconstructionWorker:
         self._failed = None
         self._error = None
         self._quarantined = False
+        self.submitted = self.started = self.completed = self.failures = self.replaced = self.discarded = 0
+        self.cancelled = 0
         self._process = None
         self._thread = threading.Thread(target=self._bridge, name="reconstruction-ipc", daemon=True)
         self._thread.start()
@@ -214,6 +223,7 @@ class ReconstructionWorker:
         with self._condition:
             self._epoch += 1
             self._key = key
+            self.cancelled += int(self._pending is not None)
             self._pending = self._completion = None
 
     def reset(self, *, retry=True):
@@ -223,12 +233,15 @@ class ReconstructionWorker:
                 self._failed = self._error = None
                 self._quarantined = False
             self._key = None
+            self.cancelled += int(self._pending is not None)
             self._pending = self._completion = None
 
     def submit(self, request):
         with self._condition:
             if self._stop.is_set() or request.key != self._key or self._error is not None:
                 return False
+            self.submitted += 1
+            self.replaced += self._pending is not None
             self._pending = request
             self._condition.notify()
             return True
@@ -249,6 +262,15 @@ class ReconstructionWorker:
                 return ReconstructionStatus("running", "Loading/inference/transfer in worker")
             return ReconstructionStatus("idle", "No current snapshot running")
 
+    @property
+    def statistics(self):
+        with self._condition:
+            return dict(active=int(self._active is not None), pending=int(self._pending is not None),
+                        completion=int(self._completion is not None), submitted=self.submitted,
+                        started=self.started, completed=self.completed, failures=self.failures,
+                        replaced=self.replaced, discarded=self.discarded, cancelled=self.cancelled,
+                        pending_age_ms=max(0,(time.perf_counter_ns() / 1e9 - self._pending.metadata.timestamp) * 1000) if self._pending is not None else 0)
+
     def _bridge(self):
         ctx = mp.get_context("spawn")
         process = requests = responses = None
@@ -262,6 +284,7 @@ class ReconstructionWorker:
                     if request.key != self._key or self._error is not None:
                         continue
                     self._active = request
+                    self.started += 1
                     epoch = self._epoch
                 error, payload = None, None
                 try:
@@ -311,20 +334,29 @@ class ReconstructionWorker:
                     (time.monotonic() - request.submitted) * 1000, error, *payload[5:])
                 with self._condition:
                     self._active = None
+                    self.completed += 1
+                    self.failures += error is not None
                     if request.key == self._key and epoch == self._epoch:
+                        self.discarded += self._completion is not None
                         self._completion = result
                         if error:
                             self._failed = request.key
                             self._error = error
                             self._pending = None
+                    else:
+                        self.discarded += 1
         finally:
             if stop_process(process):
                 close_channels(requests, responses)
                 self._process = None
+                with self._condition:
+                    self.cancelled += int(self._active is not None)
+                    self._active = None
 
     def close(self):
         self._stop.set()
         with self._condition:
+            self.cancelled += int(self._pending is not None)
             self._pending = self._completion = None
             self._condition.notify_all()
         self._thread.join(timeout=2)
@@ -341,9 +373,16 @@ class ReconstructionController:
         self.blocked = None
         self.failure = None
         self.next_id = 1
+        self.pending_replaced = 0
         self.status = ReconstructionStatus("idle", "Waiting for confirmed interaction")
         self.scene = self.pixels = self.valid = None
         self.covered = self.replacement = self.fallback = None
+
+    @property
+    def statistics(self):
+        return dict(active=int(self.active is not None), pending=int(self.pending is not None),
+                    completion=int(self.result is not None), pending_replaced=self.pending_replaced,
+                    pending_age_ms=max(0, (time.monotonic() - self.pending.metadata.timestamp) * 1000) if self.pending is not None else 0)
 
     def reset(self, *, retry=True):
         self.worker.reset(retry=retry)
@@ -441,6 +480,7 @@ class ReconstructionController:
             if supported.any():
                 if (self.pending is None or self.pending.metadata != m
                         or not np.array_equal(self.pending.mask, target)):
+                    self.pending_replaced += self.pending is not None
                     self.pending = ReconstructionRequest(self.next_id, m, interaction.interaction_generation,
                         interaction.active_pair, covered.status, frame, target, time.monotonic())
                     self.next_id += 1

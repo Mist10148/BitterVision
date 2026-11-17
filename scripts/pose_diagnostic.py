@@ -20,7 +20,7 @@ try:
     from .interaction import InteractionMachine
     from .cover import CoverConfig, apply_cover
     from .operator_ui import OperatorControls, OperatorTiming, TRACKBAR, render_operator
-    from .reconstruction import ReconstructionController, render_snapshot
+    from .reconstruction import ReconstructionController, ReconstructionWorker, ReconstructionConfig, render_snapshot
 except ImportError:
     from preview import _camera_index, _error, _open_camera
     from perception import FrameMetadata, ParticipantTracker, adapt_result
@@ -29,7 +29,7 @@ except ImportError:
     from interaction import InteractionMachine
     from cover import CoverConfig, apply_cover
     from operator_ui import OperatorControls, OperatorTiming, TRACKBAR, render_operator
-    from reconstruction import ReconstructionController, render_snapshot
+    from reconstruction import ReconstructionController, ReconstructionWorker, ReconstructionConfig, render_snapshot
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -397,7 +397,9 @@ def _save_still(cv2, dashboard, sequence, run_id):
 
 
 def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, tracking=False,
-                   hug_evidence=False, interaction=False, cover=False, operator=False, reconstruct=False, cover_config=None):
+                   hug_evidence=False, interaction=False, cover=False, operator=False, reconstruct=False, cover_config=None, long_side=320,
+                   metrics=None, capture_factory=None, perception_factory=None, reconstruction_factory=None,
+                   control_source=None):
     clock_ns = clock_ns or time.perf_counter_ns
     cover_config = cover_config or CoverConfig()
     model_path = MODEL_PATHS[model_name]
@@ -458,7 +460,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
         nonlocal capture, camera_error
         clear_camera("CAMERA UNAVAILABLE - press c to reopen")
         try:
-            capture = _open_camera(cv2, index)
+            capture = (capture_factory or _open_camera)(cv2, index)
         except Exception as exc:
             _error(index, f"camera reopen raised {type(exc).__name__}: {exc}", "Fix the connection and press c to retry.")
         if capture is not None:
@@ -470,6 +472,8 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
     def invalidate_perception(clear_cache=False, retry=False):
         nonlocal last_dashboard, last_display_read_ns
         nonlocal snapshot_created, debug_created
+        if metrics is not None:
+            metrics.invalidate('pipeline reset' if clear_cache else 'interaction invalidation', clock_ns())
         perception_worker.invalidate(retry=retry)
         if clear_cache:
             reconstructor.reset(retry=retry)
@@ -501,19 +505,24 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
             "confidence=(0.5,0.5,0.5)"
         )
         if reconstruct:
-            perception_worker = PerceptionWorker(model_path)
+            perception_worker = (perception_factory or PerceptionWorker)(model_path)
         else:
             landmarker = _make_landmarker(mp, model_path)
         if reconstruct:
-            reconstructor = ReconstructionController()
+            if reconstruction_factory is not None:
+                reconstructor = reconstruction_factory()
+            elif long_side != 320:
+                reconstructor = ReconstructionController(ReconstructionWorker(ReconstructionConfig(long_side=long_side)))
+            else:
+                reconstructor = ReconstructionController()
             try:
-                capture = _open_camera(cv2, index)
+                capture = (capture_factory or _open_camera)(cv2, index)
             except Exception as exc:
                 _error(index, f"camera open raised {type(exc).__name__}: {exc}", "Fix the connection and press c to retry.")
             if capture is None:
                 camera_error = "CAMERA UNAVAILABLE - press c to reopen"
         else:
-            capture = _open_camera(cv2, index)
+            capture = (capture_factory or _open_camera)(cv2, index)
             if capture is None:
                 return 1
 
@@ -545,6 +554,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                     timing.clear_pending()
             frame = None
             read_ns = clock_ns()
+            capture_started_ns = read_ns
             if capture is not None:
                 try:
                     ok, frame = capture.read()
@@ -563,6 +573,9 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
 
             if frame is not None:
                 capture_sequence += 1
+                if metrics is not None:
+                    metrics.sample('capture_read_ms', (read_ns - capture_started_ns) / 1e6)
+                    metrics.event('capture', at_ns=read_ns, frame=capture_sequence)
             ready = frame is not None
             adapted = None
             if reconstruct:
@@ -575,7 +588,9 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                     source_shape = shape
                     height, width = shape
                     metadata = FrameMetadata(capture_sequence, read_ns / 1e9, width, height, scene_generation)
-                    perception_worker.submit(PerceptionRequest(metadata, read_ns, frame))
+                    accepted = perception_worker.submit(PerceptionRequest(metadata, read_ns, frame))
+                    if metrics is not None and not accepted:
+                        metrics.event('perception_submission_declined', at_ns=read_ns)
                     completion = perception_worker.poll()
                 now_ns = clock_ns()
                 ready = False
@@ -595,14 +610,22 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                         inference_ms = completion.inference_ms
                         last_processed_metadata = m
                         ready = True
+                        if metrics is not None:
+                            metrics.sample('perception_model_ms', inference_ms)
+                            metrics.sample('source_to_perception_complete_ms', (completion.completed_ns - read_ns) / 1e6)
+                            metrics.sample('perception_transport_ms', (now_ns - completion.completed_ns) / 1e6)
                     else:
                         stale_count += 1
+                        if metrics is not None:
+                            metrics.event('stale_perception', at_ns=now_ns, frame=m.frame_id)
                         invalidate_perception()
                 if (not ready and last_display_read_ns is not None
                         and now_ns - last_display_read_ns > 1_000_000_000):
                     stale_count += 1
                     invalidate_perception()
                 if completion is not None and completion.error:
+                    if metrics is not None:
+                        metrics.event('perception_error', at_ns=now_ns, error=completion.error)
                     print(f"PERCEPTION UNAVAILABLE: {completion.error}", file=sys.stderr)
                     invalidate_perception()
                 if not ready:
@@ -634,6 +657,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                 inference_end_ns = clock_ns()
                 inference_ms = (inference_end_ns - inference_start_ns) / 1_000_000
             if ready:
+                processing_started_ns = clock_ns() if metrics is not None else 0
                 processed_count += 1
                 pose_count = len(adapted.observations) if adapted is not None else len(getattr(result, "pose_landmarks", None) or [])
                 mask_count = sum(o.mask is not None for o in adapted.observations) if adapted is not None else len(getattr(result, "segmentation_masks", None) or [])
@@ -644,6 +668,9 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                     height, width = frame.shape[:2]
                     metadata = FrameMetadata(sequence, read_ns / 1e9, width, height, scene_generation)
                     tracked = tracker.update(adapted if adapted is not None else adapt_result(metadata, result))
+                if metrics is not None:
+                    metrics.sample('tracking_ms', (clock_ns() - processing_started_ns) / 1e6)
+                rules_started_ns = clock_ns() if metrics is not None else 0
                 show_diagnostic = not operator or controls.debug
                 dashboard = (_build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenario, warmup, tracked)
                              if show_diagnostic else None)
@@ -654,13 +681,19 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                     if interaction_machine is not None:
                         interaction_result = interaction_machine.update(
                             tracked, evidence, enabled=interaction_enabled, reset=pending_reset)
+                        if metrics is not None:
+                            metrics.interaction(interaction_result, clock_ns())
+                            metrics.sample('rules_ms', (clock_ns() - rules_started_ns) / 1e6)
                         if operator:
                             timing.observe(interaction_result, clock_ns() / 1e9)
                         pending_reset = False
                         if show_diagnostic:
                             dashboard = _append_interaction_panel(cv2, np, dashboard, interaction_result, tracked)
                         if cover:
+                            cover_started_ns = clock_ns() if metrics is not None else 0
                             covered = apply_cover(frame, tracked.metadata, tracked, interaction_result, cover_config)
+                            if metrics is not None:
+                                metrics.sample('cover_ms', (clock_ns() - cover_started_ns) / 1e6)
                             if not operator:
                                 dashboard = _prepend_cover_panel(cv2, np, dashboard, frame, covered)
                         event = interaction_result.confirmation_event
@@ -678,7 +711,11 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                         close_window(debug_window)
                         debug_created = False
                     if reconstructor is not None:
+                        composite_started_ns = clock_ns() if metrics is not None else 0
                         snapshot = reconstructor.update(frame, tracked, interaction_result, covered)
+                        if metrics is not None:
+                            metrics.sample('composition_ms', (clock_ns() - composite_started_ns) / 1e6)
+                            metrics.result(snapshot, clock_ns())
                         available = snapshot is not None and snapshot.error is None
                         new_id = snapshot.request.request_id if available else None
                         if snapshot_created and new_id != snapshot_id:
@@ -693,8 +730,11 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                                       f"scene={snapshot.request.metadata.scene_generation} interaction={snapshot.request.interaction_generation} "
                                       f"total_ms={snapshot.elapsed_ms:.1f} adapter_ms={snapshot.adapter_ms:.1f}")
                             cv2.imshow(snapshot_window, render_snapshot(snapshot))
+                        render_started_ns = clock_ns() if metrics is not None else 0
                         dashboard = render_operator(frame, tracked, interaction_result, reconstructor.covered, controls, timing,
                                                     reconstruction=reconstructor.status)
+                        if metrics is not None:
+                            metrics.sample('render_ms', (clock_ns() - render_started_ns) / 1e6)
                     else:
                         dashboard = render_operator(frame, tracked, interaction_result, covered, controls, timing)
             display_dashboard = dashboard
@@ -707,6 +747,10 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                             0.45, (240, 240, 240), 1, cv2.LINE_AA)
             cv2.imshow(window, display_dashboard if operator else _fit_dashboard(cv2, dashboard))
             key = cv2.waitKey(30 if reconstruct and capture is None else 1) & 0xFF
+            if control_source is not None and key == 255:
+                key = control_source(clock_ns(), reconstructor)
+            if metrics is not None and key not in (-1, 255):
+                metrics.event('control', at_ns=clock_ns(), key=key)
             if operator:
                 # HighGUI backends may return -1 or raise after a native close.
                 try:
@@ -738,9 +782,15 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
             if ready:
                 if operator:
                     timing.submit(sequence, read_ns / 1e9, submitted_ns / 1e9, covered)
+                if metrics is not None:
+                    metrics.displayed(tracked.metadata, reconstructor.covered if reconstructor is not None else covered,
+                                      reconstructor, submitted_ns)
+                    metrics.sample('main_processing_ms', (submitted_ns - processing_started_ns) / 1e6)
                 last_dashboard = dashboard
                 last_display_read_ns = read_ns
 
+            if metrics is not None and reconstructor is not None:
+                metrics.workers(perception_worker, reconstructor, submitted_ns)
             if active_interval and ready:
                 active_interval.add(sequence, read_ns, pose_count, mask_count, inference_ms, loop_ms, warmup)
             if key in SCENARIOS:
@@ -788,6 +838,8 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
     except Exception as exc:
         _error(index, f"pose diagnostic failed: {type(exc).__name__}: {exc}", "Check the model file, run the documented pose environment check, and retry.")
         status = 1
+        if metrics is not None:
+            metrics.event('application_error', error=f'{type(exc).__name__}: {exc}')
     finally:
         if active_interval and start_ns is not None:
             active_interval.report(start_ns)
@@ -837,6 +889,12 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
             print(f"Diagnostic summary: captured={capture_sequence} processed={processed_count}; first {WARMUP_FRAMES} processed frames flagged as warm-up.")
         if operator:
             print(timing.summary())
+        if metrics is not None:
+            if reconstructor is not None and perception_worker is not None:
+                metrics.workers(perception_worker, reconstructor, clock_ns())
+            metrics.context['completed_source_reads'] = capture_sequence
+            metrics.context['completed_processed_frames'] = processed_count
+            # The caller finalizes after stopping its optional GPU sampler.
     return status
 
 
@@ -853,9 +911,14 @@ def main(argv=None):
     parser.add_argument("--reconstruct", action="store_true", help="asynchronous perception and cached CUDA reconstruction (enables operator; r retries)")
     parser.add_argument("--dilation", type=float, default=2, help="cover dilation radius at 640x480 (default: 2)")
     parser.add_argument("--feather", type=float, default=2, help="outward feather radius at 640x480 (default: 2)")
+    parser.add_argument('--long-side', type=int, default=320, help='reconstruction long-side cap (default: 320)')
+    parser.add_argument('--metrics-output', type=Path, help='new directory for numeric telemetry and summary')
     args = parser.parse_args(argv)
     try:
         cover_config = CoverConfig(dilation_radius=args.dilation, feather_radius=args.feather)
+        ReconstructionConfig(long_side=args.long_side)
+        if args.metrics_output and not args.reconstruct:
+            parser.error('--metrics-output requires --reconstruct')
     except ValueError as exc:
         parser.error(str(exc))
     try:
@@ -865,9 +928,30 @@ def main(argv=None):
     except ImportError as exc:
         _error(args.index, f"vision package import failed: {exc}", "Use the project .venv interpreter and install the documented requirements.")
         return 1
-    return run_diagnostic(args.index, args.model, args.save_stills, cv2, mp, np,
-                          tracking=args.tracking, hug_evidence=args.hug_evidence, interaction=args.interaction,
-                          cover=args.cover, operator=args.operator, reconstruct=args.reconstruct, cover_config=cover_config)
+    metrics = sampler = None
+    if args.metrics_output is not None:
+        try:
+            from .pipeline_metrics import PipelineMetrics
+            from .inpaint_experiment import GpuSampler
+        except ImportError:
+            from pipeline_metrics import PipelineMetrics
+            from inpaint_experiment import GpuSampler
+        metrics = PipelineMetrics(args.metrics_output, context=dict(source='camera', display='native submission', long_side=args.long_side))
+        sampler = GpuSampler(max_samples=4)
+        sampler.start()
+    status = 1
+    try:
+        status = run_diagnostic(args.index, args.model, args.save_stills, cv2, mp, np,
+                              tracking=args.tracking, hug_evidence=args.hug_evidence, interaction=args.interaction,
+                              cover=args.cover, operator=args.operator, reconstruct=args.reconstruct, cover_config=cover_config,
+                              long_side=args.long_side, metrics=metrics)
+        return status
+    finally:
+        if sampler is not None:
+            sampler.stop()
+        if metrics is not None:
+            metrics.finish(status, memory=sampler.summary())
+
 
 
 if __name__ == "__main__":
