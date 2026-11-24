@@ -156,25 +156,31 @@ def render_operator(frame, tracking, interaction, covered, controls, timing, rec
     filtered = cv2.resize(covered.frame, panel_size, interpolation=cv2.INTER_AREA)
     images = np.hstack((original, filtered))
     image_y = 162
-    output = np.full((image_y + panel_size[1] + 180, canvas_width, 3), (24, 24, 24), np.uint8)
+    output = np.full((image_y + panel_size[1] + 180, canvas_width, 3), (32, 24, 30), np.uint8)
+    # Bright accents frame the live feed without drawing over camera pixels.
+    cv2.rectangle(output, (0, 0), (canvas_width, 6), (185, 242, 157), -1)
+    cv2.rectangle(output, (0, 69), (canvas_width, 108), (57, 43, 54), -1)
     image_x = (canvas_width - images.shape[1]) // 2
+    cv2.rectangle(output, (image_x - 3, image_y - 3),
+                  (image_x + images.shape[1] + 2, image_y + images.shape[0] + 2), (185, 242, 157), -1)
     output[image_y:image_y + images.shape[0], image_x:image_x + images.shape[1]] = images
 
     def text(line, y, x=14, scale=0.53, color=(240, 240, 240)):
         cv2.putText(output, line, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, color, 1, cv2.LINE_AA)
 
     preset = controls.preset
-    text(f"BITTERVISION | Single Defense Mode: {'OFF' if interaction.state == InteractionState.DISABLED else 'ON'}", 26, scale=0.65)
+    text(f"BITTERVISION  /  HUG DEFENSE {'OFF' if interaction.state == InteractionState.DISABLED else 'ON'}", 31, scale=0.75, color=(185, 242, 157))
     status = operator_status(interaction, covered, tracking, reconstruction)
-    text(status, 53, scale=0.56, color=(90, 220, 255))
-    text(f"Sensitivity: {preset.name} | torso <= {preset.proximity:.2f} / arm <= {preset.arm_distance:.2f} mean torso lengths", 79)
+    text(status, 60, scale=0.56, color=(100, 210, 255))
+    text(f"SENSITIVITY: {preset.name.upper()}  |  Hug detection preset (uncalibrated)", 94, color=(235, 225, 244))
     if reconstruction is None:
-        text("Presets provisional / uncalibrated | Reconstruction not connected", 103)
+        text("AI FILL: Reconstruction not connected", 128)
     else:
-        text(f"Presets uncalibrated | Reconstruction: {reconstruction.state.upper()} (cached where valid)", 103)
-    text(f"Frame {tracking.metadata.frame_id} | Pair {interaction.active_pair} | Debug {'ON' if controls.debug else 'OFF'}", 127)
-    text("ORIGINAL", 153, image_x + 8)
-    text("FILTERED", 153, image_x + panel_size[0] + 8)
+        text(f"AI FILL: {reconstruction.state.upper()}  |  Cached where valid", 128)
+    text("01 / REALITY", 153, image_x + 8, color=(185, 242, 157))
+    text("ORIGINAL", 153, image_x + 135, scale=0.42)
+    text("02 / BITTERVISION", 153, image_x + panel_size[0] + 8, color=(185, 242, 157))
+    text("FILTERED", 153, image_x + panel_size[0] + 180, scale=0.42)
     footer_y = image_y + panel_size[1] + 23
     # Bound text by character wrapping rather than shrinking the whole interface.
     reason = "; ".join(covered.reasons) if covered.status != "inactive" else interaction.reason
@@ -188,6 +194,6 @@ def render_operator(frame, tracking, interaction, covered, controls, timing, rec
     camera_help = " | c reopen camera" if reconstruction is not None else ""
     text(f"d mode | r reset{camera_help} | [ / ] sensitivity | g debug | q / Esc exit", footer_y + 121)
     if reconstruction is not None:
-        text("After camera / scene changes: press r", 127, x=610, scale=0.43)
+        text("Camera moved? Press r to reset", 128, x=610, scale=0.43)
     text("1-6 scenarios | 0 ends interval | s explicit consented still (--save-stills required)", footer_y + 146, scale=0.48)
     return output
