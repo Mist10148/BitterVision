@@ -263,4 +263,8 @@ member asked. Human review pending.
 At the team member's request it then added a masked second detection pass
 (`SecondPassLandmarker` in `scripts/pose_diagnostic.py`, tests in
 `tests/test_pose_diagnostic.py`), measured on the same local replay; an
-every-other-frame variant was measured and rejected.
+every-other-frame variant was measured and rejected. It then added clothing-color
+identity to `scripts/perception.py` (with `scripts/perception_worker.py` and
+`scripts/pose_diagnostic.py` passing the source frame; tests in
+`tests/test_perception.py`), and compared torchvision Keypoint R-CNN on the same
+replay (weights downloaded to the local torch cache; not adopted).

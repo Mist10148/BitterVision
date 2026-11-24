@@ -780,7 +780,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                 if tracker is not None:
                     height, width = frame.shape[:2]
                     metadata = FrameMetadata(sequence, read_ns / 1e9, width, height, scene_generation)
-                    tracked = tracker.update(adapted if adapted is not None else adapt_result(metadata, result))
+                    tracked = tracker.update(adapted if adapted is not None else adapt_result(metadata, result, frame))
                 if metrics is not None:
                     metrics.sample('tracking_ms', (clock_ns() - processing_started_ns) / 1e6)
                 rules_started_ns = clock_ns() if metrics is not None else 0

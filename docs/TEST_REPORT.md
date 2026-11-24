@@ -1070,3 +1070,64 @@ Same screen-crop replay, plain Lite vs second pass:
 | `PoseEngine` smoke on a replay frame | PASSED | Engine with the wrapper returned an observation and mask without error. |
 | ID continuity through contact | FAILED | ID transfer at ≈43.4–48.3 s persists. |
 | Live webcam/operator trial | COULD-NOT-RUN | No consented participants or operator session available. |
+
+### Follow-up: clothing-color identity and a multi-person detector comparison
+
+**Clothing-color identity (adopted).** `adapt_result(metadata, result, image)` now
+stores a hue/saturation histogram of each usable torso's mask pixels
+(`Observation.appearance`); `PoseEngine` and the synchronous diagnostic pass the
+source frame. `ParticipantTracker` uses it three ways, and behaves exactly as
+before when no fingerprint is available:
+
+1. A position match whose colors differ beyond `appearance_gate` (0.55) is refused.
+2. A brand-new track whose colors clearly match an *expired* ID (distance ≤ 0.5,
+   at least 0.15 better than any other known ID, last seen ≤ 6 s ago) gets that ID back.
+3. When two close people collapse into one skeleton, it keeps its ID only if its colors
+   are clearly closer to its own fingerprint; otherwise it is marked ambiguous.
+
+Fingerprints are learned only on clean frames (two or more tracked people more than
+1.2 mean torso lengths apart, no ambiguity) and are cleared on reset and scene change.
+Thresholds come from this one recording (same person 0.16–0.41, different people
+0.58–0.73) and are provisional.
+
+Same replay (second pass on), old tracker vs. color tracker. Side switches count an ID moving
+between the left (white shirt) and right (shirtless) positions; frames checked by eye.
+
+| Window | Side switches | Samples on wrong person | Pairs (back-to-back) | New IDs |
+|---|---|---|---|---|
+| [8,23) first approach | 4 → 3 | 4 → 2 | 83 (70) → 85 (73) | 4 → 5 |
+| [40,50) second approach | 4 → **0** | 38 → **0** | 50 (32) → 59 (39) | 5 → 3 |
+
+- Second approach: ID 2 stays on the white-shirt participant and ID 1 on the
+  shirtless participant through the hug (checked by eye at 45.3 s and 49.5 s);
+  merged poses at 43.4 and 46.6 s are left ambiguous instead of taking an ID.
+- First approach, 21.2–22.9 s: the detector's single skeleton is half of each
+  person (head on one, body on the other). It now receives its own new ID instead
+  of a participant's; its remaining "switches" are that blended skeleton drifting
+  across the middle of the frame, not an identity transfer.
+- Tracker time p95 ≈ 0.3 ms per frame; the histogram itself is a small masked region.
+- Not covered: similar clothing (designed to fall back to ambiguous; unit-tested
+  only), changing light, and live camera colors.
+
+**Keypoint R-CNN (torchvision, BSD licence; not adopted).** Weights
+`keypointrcnn_resnet50_fpn_coco-fc266e95.pth` (226 MB) were downloaded to the user's
+torch cache, outside the repository. Same frames, RTX 4050, persons with score > 0.8
+and confident torso keypoints:
+
+| Window | MediaPipe Lite + second pass | Keypoint R-CNN |
+|---|---|---|
+| [8,16) apart | 71/80 two poses | **80/80** |
+| [16,23) first hug | 16/70 | **30/70** |
+| [40,42.2) side by side | 22/22 | 22/22 |
+| [42.2,49) second hug | **40/68** | 23/68 |
+| Inference p50 / p95 | ≈30–45 / 44–60 ms (CPU) | ≈97 / 112 ms (GPU) |
+
+R-CNN was better apart and in the first hug, worse in the second hug, about
+2–3× slower, and provides no segmentation masks for the cover. It was not adopted.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Unit suite | PASSED | 234 tests OK; 6 new `AppearanceTrackerTest` cases (fingerprint requires image, mask and torso; wrong clothes never take an ID; returning person regains the ID while a stranger gets a new one; two-tone merged skeleton is ambiguous while clear colors keep the ID; identical clothes fall back to ambiguous; reset and scene change forget fingerprints). |
+| Production replay of the color tracker | PASSED | Second approach 0 side switches / 0 wrong-person samples. |
+| Deepest contact (≈18.3–23 s) | FAILED | Still one blended skeleton; no detector tested separates it reliably. |
+| Live webcam/operator trial | COULD-NOT-RUN | No consented participants or operator session available. |
