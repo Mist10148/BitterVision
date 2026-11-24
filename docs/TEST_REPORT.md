@@ -1131,3 +1131,62 @@ R-CNN was better apart and in the first hug, worse in the second hug, about
 | Production replay of the color tracker | PASSED | Second approach 0 side switches / 0 wrong-person samples. |
 | Deepest contact (≈18.3–23 s) | FAILED | Still one blended skeleton; no detector tested separates it reliably. |
 | Live webcam/operator trial | COULD-NOT-RUN | No consented participants or operator session available. |
+
+### Follow-up: hug rule that matches what a hug looks like on camera
+
+**Why the old rule never confirmed.** On the full 57 s replay (High preset, production
+detector and tracker) no frame passed. During both hugs the arm distance was 0.6–0.9
+against a 0.60 limit, because arms wrapped behind a partner's back sit far from the
+partner's torso center. Movement needed 0.5 s of unbroken same-pair history, which
+hugs almost never provide, so it stayed unavailable. A single missing identity or failed
+frame reset the candidate.
+
+**What separates hugs from look-alikes.** Eye-labeled intervals (apart 5.4–15.2 s,
+side by side 36.4–42.2 s, separating 48.8–52 s; hugs 15.6–23 s and 42.5–48.7 s) gave
+these medians: proximity 1.1–1.5 (hugs) vs 1.3–1.7 (others) and arm distance 0.7–0.8 vs 0.9–1.1, both
+overlapping. Body-outline contact was 0.05–0.06 in hugs and 0.00 for all non-hug intervals.
+Hanging wrists sat about 1.1 torso lengths below the shoulders when standing side by side,
+versus about 0.4–0.6 during hugs.
+
+**Changes** (`scripts/hug_evidence.py`, `scripts/interaction.py`, `scripts/perception.py`):
+
+1. New required **contact** cue: outlines must touch (≥ 0.02 of the smaller outline).
+2. The **arm** cue also passes when a wrist is raised (≤ 0.8 torso lengths below its shoulders).
+3. **Movement** may veto (moving apart) but unavailable movement no longer blocks.
+4. **Timing:** each observed passing frame adds its own frame interval; missing frames add
+   nothing. Missing identity, unavailable cues and momentary arm/contact misses pause the
+   candidate for up to 1.0 s instead of resetting it. Only separation (failed proximity) resets.
+5. Defaults: confirmation 1.5 → 1.2 s, pause tolerance 0.2 → 1.0 s, release 0.5 → 1.5 s.
+6. Tracker identity during contact: the color check is now relative (refuse only when colors
+   clearly match *another* known person). Re-identification may also reclaim an ID that is
+   alive but unmatched this frame, because the partner's skeleton jumps between detector
+   passes while bodies press together.
+
+**Grid check before choosing values** (simulation over contact 0.01–0.03, raised wrist 0.7–0.8,
+pause 0.6–1.0 s, confirmation 1.0–1.5 s): none of the 24 settings confirmed a hug in any
+non-hug interval. The chosen middle setting caught both hugs.
+
+**Production replay, whole recording, High preset (the recording's preset):**
+
+| Event | Result |
+|---|---|
+| Hug 1 (≈15.6–23 s) | Confirmed at **18.1 s** |
+| Hug 2 (≈42.5–48.7 s) | Confirmed at **47.2 s**; released at 49.8 s after separating |
+| Non-hug candidates (apart, side by side, after hug, separating) | Peak observed time 0.0–0.4 s; **0 false confirmations** |
+| Identity side switches | 0 in both approaches (first approach was 3 before this change) |
+| Standard preset | Hug 2 confirmed (47.2 s); hug 1 not (its proximity sits between the presets) |
+
+Limitations:
+- Hug 1 is released at 19.8 s while still hugging: the bodies blend into one skeleton for ≈5 s,
+  longer than the 1.5 s release delay. During blends the identity is untrusted, so the cover is suppressed.
+- One recording, two hugs, a few negative types. Handshakes, side hugs with an arm over the shoulder,
+  selfies with touching shoulders, and people walking past each other were not recorded. A raised
+  hand plus touching bodies could plausibly produce false positives there.
+- The confirmation time and contact thresholds are tuned on this clip and need validation on new recordings.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Unit suite | PASSED | 238 tests OK. New or changed: contact pass/fail/unavailable; raised-arm pass vs hanging-arm fail; per-frame credit; momentary miss pauses while separation resets; missing identity pauses then resets after the tolerance; a 1.0 s blend is held but 1.1 s is not; real-pipeline confirmation at 1.3 s with no warm-up. Mechanism tests pin the original timings explicitly. Fixtures now give synthetic people touching outlines. |
+| Whole-recording replay (High) | PASSED | Both hugs confirmed, 0 false confirmations. |
+| Hold through the deepest blend | FAILED | Hug 1 released at 19.8 s during a ≈5 s blend. |
+| Live webcam/operator trial | COULD-NOT-RUN | No consented participants or operator session available. |

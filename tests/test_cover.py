@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 from scripts.cover import CoverConfig, _clean, apply_cover
-from scripts.interaction import InteractionMachine, InteractionResult, InteractionState
+from scripts.interaction import InteractionConfig, InteractionMachine, InteractionResult, InteractionState
 from scripts.pose_diagnostic import _prepend_cover_panel, main, run_diagnostic
 from tests.test_hug_evidence import observation, tracked
 from tests.test_interaction import evidence_for, synthetic_pose_result
@@ -171,7 +171,9 @@ class CoverTest(unittest.TestCase):
 
     def test_machine_reset_mode_off_and_release_expiry_clear_cover(self):
         for action in ("reset", "off", "release"):
-            machine = InteractionMachine()
+            # Original timings keep the 0.5 s release expiry this test checks.
+            machine = InteractionMachine(InteractionConfig(confirmation_duration=1.5, unavailable_tolerance=0.2,
+                                                           release_delay=0.5))
             for index in range(16):
                 tracking = replace(self.tracking, metadata=replace(self.tracking.metadata,
                                    frame_id=index + 1, timestamp=index / 10))
@@ -212,7 +214,8 @@ class DiagnosticTest(unittest.TestCase):
         with ExitStack() as stack:
             model, capture = Mock(), Mock()
             result = synthetic_pose_result()
-            result.segmentation_masks = [rectangle(), rectangle(280)]
+            # Touching silhouettes: contact is required hug evidence.
+            result.segmentation_masks = [rectangle(150, width=80), rectangle(225, width=80)]
             model.detect_for_video.return_value = result
             capture.read.return_value = (True, np.full((480, 640, 3), 123, np.uint8))
             for name, value in (("_sha256", "checksum"), ("_make_landmarker", model), ("_open_camera", capture)):

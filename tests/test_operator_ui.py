@@ -16,7 +16,7 @@ from scripts.operator_ui import (PRESETS, TRACKBAR, OperatorControls, OperatorTi
                                  operator_status, render_operator)
 from scripts.pose_diagnostic import main, run_diagnostic
 from tests.test_cover import confirmed, rectangle
-from tests.test_hug_evidence import observation, tracked
+from tests.test_hug_evidence import body_mask, observation, tracked
 from tests.test_interaction import synthetic_pose_result
 
 
@@ -57,7 +57,9 @@ class ControlsTest(unittest.TestCase):
             config = preset.evidence_config()
             # Center separation and the contributing wrist are exactly at the cutoffs.
             second_x = 200 + preset.proximity * 100
-            first = observation(arms={15: (second_x - preset.arm_distance * 100, 220, 1, 1)})
+            # A wide outline keeps the bodies touching, so only the preset distances are under test.
+            first = observation(arms={15: (second_x - preset.arm_distance * 100, 220, 1, 1)},
+                                mask=body_mask(200, half_width=180))
             second = observation(2, second_x, arms={})
             calculator = HugEvidenceCalculator(config)
             calculator.update(tracked(1, 0, [first, second]))
@@ -230,7 +232,8 @@ class IntegrationTest(unittest.TestCase):
             def result(_image, _time):
                 value = synthetic_pose_result()
                 frame_number[0] += 1
-                value.segmentation_masks = [rectangle(80 + frame_number[0] % 20), rectangle(280)]
+                # Moving but touching silhouettes: contact is required hug evidence.
+                value.segmentation_masks = [rectangle(150 + frame_number[0] % 20, width=80), rectangle(240, width=80)]
                 return value
             model.detect_for_video.side_effect = result
             capture.read.return_value = (True, np.full((480, 640, 3), 123, np.uint8))
@@ -335,7 +338,9 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(rows[24][1].state, InteractionState.IDLE)
         self.assertEqual(rows[25][1].state, InteractionState.DISABLED)
-        self.assertEqual(rows[26][1].state, InteractionState.IDLE)
+        # Re-enabled mode starts a fresh candidate with zero time; nothing carries over.
+        self.assertEqual(rows[26][1].state, InteractionState.CANDIDATE)
+        self.assertEqual(rows[26][1].qualifying_duration, 0)
         self.assertEqual((saves, reports), (0, 1))
         self.assertEqual(self.run_mocked([ord("s"), ord("q")], save_stills=True)[5], 1)
 

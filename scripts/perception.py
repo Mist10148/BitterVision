@@ -189,7 +189,6 @@ class TrackerConfig:
     match_margin: float = 0.25
     # Clothing-color identity; provisional values from one screen-crop recording (same person
     # 0.16-0.41, different people 0.58-0.73 Bhattacharyya distance).
-    appearance_gate: float = 0.55
     appearance_weight: float = 1.0
     reid_distance: float = 0.5
     reid_margin: float = 0.15
@@ -246,13 +245,21 @@ class ParticipantTracker:
         known = self._appearance.get(track.track_id)
         if known is not None and observation.appearance is not None:
             difference = appearance_distance(known, observation.appearance)
-            if difference > config.appearance_gate:
-                return None  # right place, wrong clothes: never hand this ID over
+            others = [appearance_distance(other, observation.appearance)
+                      for key, other in self._appearance.items() if key != track.track_id]
+            # Relative test: colors drift while bodies press together, so refuse only when the
+            # observation clearly looks like another known person (right place, wrong clothes).
+            if others and min(others) + config.reid_margin < difference:
+                return None
             cost += config.appearance_weight * difference
         return cost
 
     def _reidentify(self, output, seen, timestamp):
-        """Give a brand-new track an expired ID back, only on a clear clothing-color match."""
+        """Give a brand-new track an earlier ID back, only on a clear clothing-color match.
+
+        The earlier ID may be expired, or alive but unmatched this frame (its skeleton jumped too far
+        for position matching, as happens while two bodies press together); one-to-one still holds.
+        """
         config = self.config
         for slot, observation in enumerate(output):
             if observation.status != "new" or observation.appearance is None:
@@ -262,10 +269,10 @@ class ParticipantTracker:
             if not distances:
                 continue
             best, key = distances[0]
-            expired = key not in self._tracks and key not in seen
+            unclaimed = key not in seen
             recent = timestamp - self._last_seen.get(key, -math.inf) <= config.reid_window
             clear = len(distances) == 1 or distances[1][0] - best >= config.reid_margin
-            if not (expired and recent and clear and best <= config.reid_distance):
+            if not (unclaimed and recent and clear and best <= config.reid_distance):
                 continue
             new = observation.track_id
             self._tracks[key] = replace(self._tracks.pop(new), track_id=key)

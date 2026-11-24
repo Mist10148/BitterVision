@@ -378,7 +378,7 @@ def _timing_summary(values):
 def _append_evidence_panel(cv2, np, dashboard, evidence, tracking):
     if evidence.metadata != tracking.metadata:
         raise ValueError("Evidence does not belong to the displayed tracking frame")
-    lines = ["HUG EVIDENCE (provisional; not confirmation) | P=proximity A=arms M=movement"]
+    lines = ["HUG EVIDENCE (provisional; not confirmation) | P=proximity A=arms C=contact M=movement"]
     if not evidence.pairs:
         lines.append("Fewer than two eligible tracks; pair evidence unavailable")
     for pair in evidence.pairs[:3]:
@@ -386,7 +386,8 @@ def _append_evidence_panel(cv2, np, dashboard, evidence, tracking):
             value = "-" if cue.value is None else f"{cue.value:.3f}"
             return f"{cue.status} {value}"
         lines.extend((
-            f"IDs {pair.pair[0]}/{pair.pair[1]} {pair.status} | P {summary(pair.proximity)} | A {summary(pair.arm)} | M {summary(pair.movement)}",
+            f"IDs {pair.pair[0]}/{pair.pair[1]} {pair.status} | P {summary(pair.proximity)} | A {summary(pair.arm)}"
+            + (f" | C {summary(pair.contact)}" if pair.contact is not None else "") + f" | M {summary(pair.movement)}",
             f"P: {pair.proximity.reason} | A: {pair.arm.reason}",
             f"M: {pair.movement.reason}",
             "Arm features: " + (", ".join(pair.arm_features) or "none usable"),

@@ -826,7 +826,7 @@ class DiagnosticTest(unittest.TestCase):
             model, capture = Mock(), Mock()
             stack.enter_context(patch("scripts.pose_diagnostic.PerceptionWorker", return_value=ImmediatePerception(model)))
             pose = synthetic_pose_result()
-            pose.segmentation_masks = [rectangle(), rectangle(280)]
+            pose.segmentation_masks = [rectangle(150, width=80), rectangle(225, width=80)]  # touching
             model.detect_for_video.return_value = pose
             capture.read.return_value = (True, np.full((480, 640, 3), 123, np.uint8))
             for name, value in (("_sha256", "checksum"), ("_make_landmarker", model), ("_open_camera", capture)):

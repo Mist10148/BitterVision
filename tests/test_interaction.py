@@ -22,14 +22,22 @@ def evidence_for(tracking, pairs=None):
     for pair, status in pairs:
         passing = CueEvidence("pass", 0.1, "synthetic passing cue")
         other = CueEvidence(status, None if status == "unavailable" else 2.0, "synthetic cue")
-        results.append(PairEvidence(pair, passing, other if status != "pass" else passing,
-                                    passing, status))
+        # "fail" means the pair separated (proximity fails); "touch-fail" is a momentary arm/contact miss.
+        proximity = other if status == "fail" else passing
+        arm = passing if status == "pass" else (CueEvidence("fail", 2.0, "synthetic arm miss")
+                                                if status == "touch-fail" else other)
+        results.append(PairEvidence(pair, proximity, arm, passing,
+                                    "fail" if status == "touch-fail" else status))
     return EvidenceResult(tracking.metadata, tuple(results), ())
+
+
+# Mechanism tests keep the original timings; the new defaults are checked separately below.
+LEGACY_TIMING = InteractionConfig(confirmation_duration=1.5, unavailable_tolerance=0.2, release_delay=0.5)
 
 
 class MachineTest(unittest.TestCase):
     def setUp(self):
-        self.machine = InteractionMachine()
+        self.machine = InteractionMachine(LEGACY_TIMING)
         self.sequence = 0
 
     def step(self, time, pairs=None, observations=None, enabled=True, reset=False, **metadata):
@@ -107,15 +115,26 @@ class MachineTest(unittest.TestCase):
         self.assertEqual(result.state, InteractionState.CANDIDATE)
         self.assertEqual(result.qualifying_duration, 0)
 
-    def test_brief_unavailable_pause_adds_no_time_including_recovery(self):
+    def test_unavailable_frames_add_no_time_and_each_passing_frame_adds_its_own_interval(self):
         self.step(0)
         self.step(0.1)
         paused = self.step(0.2, [((1, 2), "unavailable")])
         self.assertAlmostEqual(paused.qualifying_duration, 0.1)
-        recovered = self.step(0.4)
-        self.assertAlmostEqual(recovered.qualifying_duration, 0.1)
-        result = self.step(0.5)
-        self.assertAlmostEqual(result.qualifying_duration, 0.2)
+        recovered = self.step(0.3)
+        self.assertAlmostEqual(recovered.qualifying_duration, 0.2)
+        result = self.step(0.4)
+        self.assertAlmostEqual(result.qualifying_duration, 0.3)
+
+    def test_momentary_arm_or_contact_miss_pauses_but_separation_resets(self):
+        self.step(0)
+        self.step(0.1)
+        missed = self.step(0.2, [((1, 2), "touch-fail")])
+        self.assertEqual(missed.state, InteractionState.CANDIDATE)
+        self.assertAlmostEqual(missed.qualifying_duration, 0.1)
+        self.assertAlmostEqual(self.step(0.3).qualifying_duration, 0.2)
+        separated = self.step(0.4, [((1, 2), "fail")])
+        self.assertEqual(separated.state, InteractionState.IDLE)
+        self.assertIn("separated", separated.reason)
 
     def test_long_unavailable_pause_restarts_on_recovery(self):
         self.step(0)
@@ -135,22 +154,26 @@ class MachineTest(unittest.TestCase):
         self.assertEqual(result.qualifying_duration, 0)
         self.assertGreater(result.interaction_generation, first.interaction_generation)
 
-    def test_ambiguous_missing_new_or_low_confidence_identity_resets_candidate(self):
+    def test_ambiguous_missing_new_or_low_confidence_identity_pauses_then_resets(self):
         person = observation()
         points = list(person.landmarks)
         points[11] = replace(points[11], visibility=0.1)
         variants = [[], [observation(status="ambiguous"), observation(2, 300)],
                     [observation(status="new"), observation(2, 300)],
                     [replace(person, landmarks=tuple(points)), observation(2, 300)]]
-        for people in variants:
-            with self.subTest(people=people):
+        for index, people in enumerate(variants):
+            with self.subTest(variant=index):
                 self.setUp()
                 self.step(0)
                 self.step(0.1)
-                result = self.step(0.2, observations=people)
+                paused = self.step(0.2, observations=people)
+                self.assertEqual(paused.state, InteractionState.CANDIDATE)
+                self.assertAlmostEqual(paused.qualifying_duration, 0.1)  # missing identity adds no time
+                self.assertFalse(paused.identity_trusted)
+                self.step(0.3, observations=people)
+                result = self.step(0.45, observations=people)  # beyond the 0.2 s pause tolerance
                 self.assertEqual(result.state, InteractionState.IDLE)
                 self.assertIsNone(result.active_pair)
-                self.assertFalse(result.identity_trusted)
 
     def test_untrusted_pair_cannot_start_even_with_passing_evidence(self):
         result = self.step(0, observations=[observation(status="new"), observation(2, 300)])
@@ -301,11 +324,12 @@ def synthetic_pose_result():
     poses = [[types.SimpleNamespace(x=p.x / 640, y=p.y / 480, z=0,
                                    visibility=p.visibility, presence=p.presence)
               for p in person.landmarks] for person in people]
-    return types.SimpleNamespace(pose_landmarks=poses, segmentation_masks=[])
+    # Touching silhouettes, as in a real embrace; contact is part of the hug evidence.
+    return types.SimpleNamespace(pose_landmarks=poses, segmentation_masks=[person.mask for person in people])
 
 
 class PipelineTest(unittest.TestCase):
-    def test_real_tracking_evidence_machine_confirms_after_warmup_and_persistence(self):
+    def test_real_tracking_evidence_machine_confirms_after_observed_hugging_time(self):
         tracker, calculator, machine = ParticipantTracker(), HugEvidenceCalculator(), InteractionMachine()
         events = []
         for index in range(26):
@@ -313,13 +337,34 @@ class PipelineTest(unittest.TestCase):
             tracking = tracker.update(adapt_result(metadata, synthetic_pose_result()))
             evidence = calculator.update(tracking)
             result = machine.update(tracking, evidence, enabled=True)
-            if index < 5:
+            if index == 0:  # brand-new identities never start a candidate
                 self.assertEqual(result.state, InteractionState.IDLE)
             if result.confirmation_event:
                 events.append(result.confirmation_event)
         self.assertEqual(len(events), 1)
-        self.assertAlmostEqual(events[0].metadata.timestamp, 2.0)
+        # Candidate starts at 0.1 s (first matched frame); 1.2 s of observed hugging confirms at 1.3 s.
+        self.assertAlmostEqual(events[0].metadata.timestamp, 1.3)
         self.assertEqual(result.state, InteractionState.CONFIRMED)
+
+    def test_new_defaults_hold_through_a_one_second_blend_but_not_longer(self):
+        machine, sequence = InteractionMachine(), 0
+
+        def step(time, pairs=None, people=None):
+            nonlocal sequence
+            sequence += 1
+            tracking = tracked(sequence, time, people)
+            return machine.update(tracking, evidence_for(tracking, pairs), enabled=True)
+
+        for index in range(6):
+            step(index / 10)
+        for index in range(6, 16):  # 1.0 s of one blended skeleton: no identities, no time
+            paused = step(index / 10, [], [])
+        self.assertEqual(paused.state, InteractionState.CANDIDATE)
+        self.assertAlmostEqual(paused.qualifying_duration, 0.5)
+        self.assertAlmostEqual(step(1.6).qualifying_duration, 0.6)
+        for index in range(17, 29):  # 1.1 s blend exceeds the 1.0 s pause tolerance
+            gone = step(index / 10, [], [])
+        self.assertEqual(gone.state, InteractionState.IDLE)
 
 
 class DiagnosticTest(unittest.TestCase):
@@ -383,7 +428,10 @@ class DiagnosticTest(unittest.TestCase):
         self.assertIn("generation=", output)
         self.assertEqual(results[23].state, InteractionState.CONFIRMED)
         self.assertEqual(results[24].state, InteractionState.DISABLED)
-        self.assertEqual(results[25].state, InteractionState.IDLE)
+        # Re-enabled mode starts over: a fresh candidate with zero time (no movement warm-up is required).
+        self.assertEqual(results[25].state, InteractionState.CANDIDATE)
+        self.assertEqual(results[25].qualifying_duration, 0)
+        self.assertGreater(results[25].interaction_generation, results[23].interaction_generation)
         self.assertEqual(results[26].state, InteractionState.IDLE)
         self.assertIn("reset", results[26].reason.lower())
         self.assertGreater(results[26].interaction_generation, results[23].interaction_generation)

@@ -25,10 +25,13 @@ class InteractionState(str, Enum):
 
 @dataclass(frozen=True)
 class InteractionConfig:
-    confirmation_duration: float = 1.5
+    # Observed hugging time; provisional from one recording (hugs reached 1.3 s and 1.5 s+ before
+    # bodies blended into one skeleton; non-hug moments peaked at 0.4 s).
+    confirmation_duration: float = 1.2
     max_observation_gap: float = 0.2
-    unavailable_tolerance: float = 0.2
-    release_delay: float = 0.5
+    # Hugging bodies blend into one skeleton for up to about a second; pause, don't reset.
+    unavailable_tolerance: float = 1.0
+    release_delay: float = 1.5
 
     def __post_init__(self):
         if any(not math.isfinite(value) or value <= 0 for value in vars(self).values()):
@@ -87,7 +90,6 @@ class InteractionMachine:
         self._pair = None
         self._duration = 0.0
         self._adverse_since = None
-        self._previous_passed = False
 
     def _invalidate(self, enabled):
         self._generation += 1
@@ -119,13 +121,15 @@ class InteractionMachine:
             if (len(key) != 2 or any(type(identity) is not int or identity < 1 for identity in key)
                     or key[0] >= key[1] or key in pairs):
                 raise ValueError("Evidence pairs must be canonical, unique positive track IDs")
-            cues = (pair.proximity, pair.arm, pair.movement)
+            required = tuple(cue for cue in (pair.proximity, pair.arm, pair.contact) if cue is not None)
+            cues = required + (pair.movement,)
             if pair.status not in statuses or any(cue.status not in statuses for cue in cues):
                 raise ValueError("Invalid evidence status")
             if any(cue.value is not None and not math.isfinite(cue.value) for cue in cues):
                 raise ValueError("Evidence values must be finite when supplied")
-            if pair.status == "pass" and any(cue.status != "pass" or cue.value is None for cue in cues):
-                raise ValueError("Passing pair must have three measured passing cues")
+            if pair.status == "pass" and (pair.movement.status == "fail" or any(
+                    cue.status != "pass" or cue.value is None for cue in required)):
+                raise ValueError("Passing pair must have measured passing cues and no movement failure")
             pairs[key] = pair
         trusted_ids = {identity for identity, observation in observations.items() if _trusted(observation)}
         return pairs, trusted_ids
@@ -138,7 +142,6 @@ class InteractionMachine:
         self._generation += 1
         self._pair = passing[0]
         self._state = InteractionState.CANDIDATE
-        self._previous_passed = True
         return "Candidate started; observed qualifying time is zero"
 
     def _finish(self, metadata, trusted_ids, reason, event=None):
@@ -181,24 +184,23 @@ class InteractionMachine:
             invalid_reason = None
             if gap > config.max_observation_gap + EPSILON:
                 invalid_reason = "Candidate observation gap exceeded limit"
-            elif not trusted:
-                invalid_reason = "Candidate identity missing or ambiguous"
-            elif status == "fail":
-                invalid_reason = "Candidate evidence failed"
+            elif trusted and pair is not None and pair.proximity.status == "fail":
+                # Only moving apart resets; a momentary contact or arm miss inside a hug just pauses.
+                invalid_reason = "Candidate pair separated"
             elif expired_pause:
-                invalid_reason = "Candidate unavailable-evidence tolerance exceeded"
+                invalid_reason = "Candidate pause tolerance exceeded (identity or evidence missing)"
             if invalid_reason:
                 self._invalidate(True)
                 selection = self._select(pairs, trusted_ids)
                 return self._finish(metadata, trusted_ids, f"{invalid_reason}; {selection}")
             if not passing:
+                # Blended or missing partner: pause without credit; only this pair's own evidence resumes it.
                 if self._adverse_since is None:
                     self._adverse_since = now
-                self._previous_passed = False
-                return self._finish(metadata, trusted_ids, "Candidate paused; unavailable evidence adds no time")
-            if self._previous_passed:
-                self._duration += gap
-            self._previous_passed = True
+                detail = "identity missing or ambiguous" if not trusted else "unavailable evidence"
+                return self._finish(metadata, trusted_ids, f"Candidate paused; {detail} adds no time")
+            # Each observed passing frame counts for its own sampling interval (at most max_observation_gap).
+            self._duration += gap
             self._adverse_since = None
             if self._duration + EPSILON >= config.confirmation_duration:
                 self._duration = config.confirmation_duration

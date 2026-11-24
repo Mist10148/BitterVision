@@ -267,4 +267,9 @@ every-other-frame variant was measured and rejected. It then added clothing-colo
 identity to `scripts/perception.py` (with `scripts/perception_worker.py` and
 `scripts/pose_diagnostic.py` passing the source frame; tests in
 `tests/test_perception.py`), and compared torchvision Keypoint R-CNN on the same
-replay (weights downloaded to the local torch cache; not adopted).
+replay (weights downloaded to the local torch cache; not adopted). Finally, at
+the team member's request, it revised the hug rule (`scripts/hug_evidence.py`,
+`scripts/interaction.py`, tracker identity during contact in
+`scripts/perception.py`, evidence panel in `scripts/pose_diagnostic.py`).
+It updated the affected tests and `docs/TECHNICAL.md`, and chose provisional
+thresholds by eye-labeling intervals of the same local recording.

@@ -5,6 +5,9 @@ from itertools import combinations
 import math
 from typing import Literal
 
+import cv2
+import numpy as np
+
 try:
     from .perception import FrameMetadata, Observation, TrackingResult
 except ImportError:
@@ -23,6 +26,11 @@ class HugEvidenceConfig:
     reference_tolerance: float = 0.2
     max_pair_gap: float = 0.2
     max_distance_increase: float = 0.25
+    # Hugging bodies touch; people standing side by side do not. Provisional values from one
+    # screen-crop recording: hugs median 0.05-0.06 contact, side by side / apart 0.00.
+    contact: float = 0.02
+    contact_dilation: float = 0.13  # outline growth in mean torso lengths before testing contact
+    raised_wrist: float = 0.8  # wrist at most this many torso lengths below own shoulders
 
     def __post_init__(self):
         if any(not math.isfinite(v) or v <= 0 for v in vars(self).values()):
@@ -46,6 +54,7 @@ class PairEvidence:
     movement: CueEvidence
     status: EvidenceStatus
     arm_features: tuple[str, ...] = ()
+    contact: CueEvidence | None = None
 
 
 @dataclass(frozen=True)
@@ -80,8 +89,9 @@ def _segment_distance(center, start, end):
 
 
 def _arm_evidence(first, second, scale, config):
-    features = []
+    features, raised = [], []
     for source, target in ((first, second), (second, first)):
+        shoulder_y = source.landmarks[11].y / 2 + source.landmarks[12].y / 2
         for side, elbow_index, wrist_index in (("left", 13, 15), ("right", 14, 16)):
             wrist, elbow = source.landmarks[wrist_index], source.landmarks[elbow_index]
             if not _usable(wrist, config.visibility):
@@ -92,12 +102,35 @@ def _arm_evidence(first, second, scale, config):
             if _usable(elbow, config.visibility):
                 features.append((_segment_distance(target.torso_center, elbow, wrist) / scale,
                                  f"{label} forearm -> ID {target.track_id} torso"))
+            height = (wrist.y - shoulder_y) / source.torso_length
+            if math.isfinite(height) and height <= config.raised_wrist:
+                raised.append(f"{label} wrist raised ({height:.2f} torso below shoulders)")
     features = [(value, label) for value, label in features if math.isfinite(value)]
     if not features:
         return CueEvidence("unavailable", None, "No usable wrist or forearm"), ()
     minimum = min(value for value, _ in features)
     contributors = tuple(label for value, label in features if math.isclose(value, minimum, abs_tol=1e-9))
-    return _cue(minimum, config.arm_distance, "Arm distance / pair scale"), contributors
+    cue = _cue(minimum, config.arm_distance, "Arm distance / pair scale")
+    if cue.status == "fail" and raised:
+        # Arms wrapped behind a partner's back sit far from their torso center but stay raised.
+        return CueEvidence("pass", minimum, f"{cue.reason}; arms raised as in an embrace"), tuple(raised)
+    return cue, contributors
+
+
+def _contact_evidence(first, second, scale, config):
+    """Fraction of the smaller body outline touching the other (after slight growth)."""
+    if first.mask is None or second.mask is None or first.mask.shape != second.mask.shape:
+        return CueEvidence("unavailable", None, "Body outline missing for contact")
+    a, b = first.mask > 0.5, second.mask > 0.5
+    smaller = min(int(a.sum()), int(b.sum()))
+    if smaller == 0:
+        return CueEvidence("unavailable", None, "Empty body outline")
+    size = max(3, int(round(config.contact_dilation * scale)) | 1)
+    grown = cv2.dilate(a.astype(np.uint8), np.ones((size, size), np.uint8)).astype(bool)
+    value = float((grown & b).sum() / smaller)
+    passed = value >= config.contact
+    return CueEvidence("pass" if passed else "fail", value,
+                       f"Body contact: {value:.3f} {'>=' if passed else '<'} {config.contact:.3f}")
 
 
 def _eligible(observation: Observation, config):
@@ -177,10 +210,13 @@ class HugEvidenceCalculator:
                 movement = CueEvidence("unavailable", None, missing_reason)
             samples.append((now, distance))
             next_history[pair] = samples
-            cues = (proximity, arm, movement)
+            contact = _contact_evidence(first, second, scale, config)
+            cues = (proximity, arm, contact, movement)
+            # Movement can veto (moving apart) but cannot block: hugs rarely give 0.5 s of unbroken history.
+            required = (proximity, arm, contact)
             status = ("fail" if any(cue.status == "fail" for cue in cues) else
-                      "pass" if matched and all(cue.status == "pass" for cue in cues) else "unavailable")
-            pairs.append(PairEvidence(pair, proximity, arm, movement, status, contributors))
+                      "pass" if matched and all(cue.status == "pass" for cue in required) else "unavailable")
+            pairs.append(PairEvidence(pair, proximity, arm, movement, status, contributors, contact))
         # Commit after validation/calculation; missing pairs lose all earlier history.
         self._history = next_history
         self._previous = metadata
