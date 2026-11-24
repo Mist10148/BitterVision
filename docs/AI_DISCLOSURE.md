@@ -245,3 +245,17 @@ Tasks 3.1–3.3 work already pushed on November 15–16, so it was **not merged*
 it remains only on the local branch `backup/claude-cache-2026-11-16`. The
 check-in draft is marked as a superseded snapshot. No camera, GPU inference,
 participant media, or sub-agents were used. Human review of the draft pending.
+
+## Two-person tracking visibility — November 24, 2026 (PHT)
+
+Claude Code (Anthropic, Opus 5.5), at one team member's request and after their
+approval of a written plan, replayed a private operator recording locally
+(screen-crop replay; frames stayed in a temporary local folder and were deleted;
+nothing was uploaded or committed), downloaded the official Full pose model into
+ignored `.models/` for a data-gated comparison (not adopted), and changed
+`scripts/pose_diagnostic.py` (identity-stable skeleton colors and labels,
+explained torso rejection) and `scripts/operator_ui.py` (pair / partner-lost /
+one-participant status wording), with tests in `tests/test_perception.py` and
+`tests/test_operator_ui.py`. Results are in the November 24 section of
+`docs/TEST_REPORT.md`. No hug thresholds were changed, no live camera trial was
+run, no sub-agents were used, and no commit was made. Human review pending.

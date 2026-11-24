@@ -924,3 +924,108 @@ startup misses, unresolved participant quality, and explicit pending review and
 submission fields. The deadline remains November 22, 6:30 PM PHT. No external
 message or Git commit was made. A team member must review/post the draft and
 record the submission timestamp/reference before the final checkbox is checked.
+
+## Two-person tracking and partner visibility — November 24, 2026
+
+**Scope:** operator/debug visibility of two tracked participants and a data-gated
+detector trial. Hug thresholds, arm/proximity cues and hold duration were not changed.
+
+### Evidence source and replay definition
+
+A private local OBS recording of an operator session, supplied by a team member,
+was reviewed on the operator PC. No footage, frame or extracted image was
+committed or sent to an external service; review frames lived only in a
+temporary scratch folder and were deleted afterwards.
+
+**Screen-crop replay** (not a camera stream): every sixth frame of the 60 fps
+recording, crop the visible original panel x=[141,621), y=[279,639), resize to
+640×480 with OpenCV's default `INTER_LINEAR`, and run the model in VIDEO mode at
+timestamp = frame/60 s through the production `adapt_result` →
+`ParticipantTracker` → `HugEvidenceCalculator` (High preset) → `InteractionMachine`.
+Debug skeletons and the desktop are never fed back into detection. Before/after
+runs use identical frames and timestamps.
+
+**Caveat:** this input sits at a detection knife-edge. Resizing the same crop with
+`INTER_AREA` instead gives 43/70 eligible-pair samples in [16,23) s rather than 0/70.
+Replay counts compare configurations; they do not predict live webcam performance.
+
+### Stage A diagnosis (Lite, baseline code)
+
+| Interval | ≥2 raw poses | Eligible pair | New IDs | Ambiguous | Finding |
+|---|---|---|---|---|---|
+| [8,16) apart → approach | 65/80 | 62/80 | 2 | 7 | IDs stable; 0.1–0.2 s dropouts recover the same ID. Operator nevertheless said SEARCHING / TRACKING UNCERTAIN. |
+| [16,23) contact | 0/70 (51 one, 19 zero) | 0/70 | 1 | 0 | Detector returns at most one pose; association cannot supply the second person. |
+| [40,50) side by side → contact | 30/100 | 19/100 | 3 | 1 | 40.4–41.8 s: second torso rejected 9× (hips at y≈419/480, hip presence 0.16–0.53). 42.2–48.8 s: one pose only. |
+
+- Confirmed ID swap (frames checked by eye): in the one-pose window, ID 2
+  (white shirt, x≈366) was assigned to the shirtless participant at 46.6–46.9,
+  47.2–47.3 and 48.0–48.8 s. In the source recording, 0:01/0:05 showed
+  color-only changes (slot colors), not ID changes.
+- Longest partner dropout: ≈7.1 s from 15.9 s; 6.7 s from 42.2 s.
+- An automatic saturation-based clothing check proved unreliable on this
+  washed-out crop and was not used as evidence; swaps were judged from position
+  and visual review.
+
+### Detector and tracker experiments (identical replay)
+
+| Configuration | [8,16) pairs | [16,23) pairs | [40,50) pairs | New IDs (3 windows) | Near-duplicate torsos | Inference p50 / p95 |
+|---|---|---|---|---|---|---|
+| Lite, confidence 0.5 (baseline) | 62/80 | 0/70 | 19/100 | 2 / 1 / 3 | 5 / 0 | ≈20–60 / 40–85 ms |
+| Lite, detection+presence 0.3 | 69/80 | 0/70 | 32/100 | 4 / 3 / 3 | 4 / 0 | ≈50 / 80–88 ms (noisy) |
+| Full float16 v1, 0.5 | 48/80 | 0/70 | 7/100 | 3 / 0 / 7 | 2 / 0 | 61–69 / 91–108 ms |
+| Lite, tracker `base_gate` 0.4 | 62/80 | 0/70 | 19/100 | 3 / 3 / 6 | — | — |
+| Lite, tracker `lost_timeout` 1.0 / 2.0 s | 62/80 | 0/70 | 19/100 | 2 / 0 / 3 | — | — |
+
+Full model: `pose_landmarker_full.task`, official float16 v1 from
+`storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/`,
+9,398,198 bytes, SHA-256 `5134A3AAD27A58B93DA0088D431F366DA362B44E3CCFBE3462B3827A839011B1`,
+stored in ignored `.models/`. Inference timings are wall-clock on a shared,
+busy laptop and vary between runs.
+
+Pre-agreed adoption criteria: [16,23) pairs ≥ 20/70 or [40,50) ≥ 30/100;
+duplicates not increased; ≥5 gained frames verified as two people; no new
+confirmed swap; inference p95 ≤ 100 ms.
+
+- **FAILED — Full:** fewer pairs in every window, more new IDs, p95 108 ms.
+- **FAILED — Lite 0.3:** gained pairs are two well-separated people (x≈290 vs ≈490),
+  but the one-pose window produced a larger swap (ID 1 on the white-shirt
+  participant for 22 samples at 43.9–45.0 s, versus 15 swapped samples at baseline)
+  and more new IDs.
+- **Rejected — tighter association gate:** fragments IDs and does not stop the swap.
+- `lost_timeout` 1–2 s: no effect on the swap (partner last seen 3.3 s earlier).
+- **Decision: no detector or tracker change was adopted.** Overlap defeats
+  detection on this footage from ≈15.8 s and ≈42.2 s onward.
+
+### Implemented change
+
+- `scripts/pose_diagnostic.py`: with tracking, skeleton and label colors follow
+  the persistent track ID (six-color palette); ambiguous/unavailable
+  observations are thin gray. Labels carry the status word and a dark outline and
+  are kept inside the frame. A seen-but-rejected torso shows
+  "ID ? unavailable / torso unconfirmed" at the shoulder midpoint. Mask panels
+  still render the current observation's own mask and add an ID color swatch.
+  Raw (no-tracking) diagnostic keeps frame-local slot colors.
+- `scripts/operator_ui.py` `operator_status`: new idle-state wording — identity
+  ambiguous / N participants tracked (no pair designated) / PAIR TRACKED - IDs a/b
+  evaluating; no hug yet / PARTNER TEMPORARILY LOST / participant seen, torso not
+  confirmed / ONE PARTICIPANT TRACKED - partner not detected. CANDIDATE,
+  CONFIRMED and RELEASING wording and the interaction machine are unchanged.
+
+### Checks
+
+| Check | Result | Evidence |
+|---|---|---|
+| `& .\.venv\Scripts\python.exe -m unittest discover -s tests -v` | PASSED | 224 tests OK (test_perception.py 22 → 27; test_operator_ui.py +2 and one expectation updated from SEARCHING to PAIR TRACKED). New checks: stable color/ID across slot reordering, weak hip presence, two→one→two with current-frame masks only, bystander ambiguity without swap or new IDs, gray uncertain skeletons with torso reason, partner-visibility statuses, and two people apart/together staying IDLE with zero qualifying time and inactive cover. |
+| `py_compile` of both changed scripts; `git diff --check` | PASSED | Exit 0 for both. |
+| After-change replay, detection/pair counts | PASSED | Identical to baseline in all windows (drawing/status changes do not alter detection or tracking). |
+| After-change replay, operator status | PASSED | [8,16): PAIR TRACKED 60/80, PARTNER TEMPORARILY LOST 4, ONE PARTICIPANT TRACKED 10, uncertain 6. [16,23): ONE PARTICIPANT TRACKED 49, uncertain (zero poses) 19, partner lost 2. [40,50): PAIR TRACKED 19, PARTNER TEMPORARILY LOST 24, ONE PARTICIPANT TRACKED 49, uncertain 7, torso not confirmed 1. No hug timing started at any point. |
+| Debug rendering on replay frames 8.0 and 40.4 s | PASSED | Visual check: ID 1 keeps its color; the rejected torso is gray with a readable two-line reason. |
+| Partner availability during contact | FAILED | [16,23) and [42.2,48.8) still have no eligible pair; the detector returns one pose. Exposed as ONE PARTICIPANT TRACKED, not fixed. |
+| Live operator/webcam trial with participants | COULD-NOT-RUN | No consented participants or operator session were available in this session. |
+
+**Readiness for the hug-recognition follow-up:** not yet. When participants stand
+apart or side by side and are fully framed, pairs are tracked and visible, but
+during contact on this footage the second person is not detected, so hug evidence
+cannot be evaluated there. The next step is a live webcam trial with full-body
+framing (hips inside the frame) at the real camera resolution to measure whether
+two poses survive contact without the screen-crop degradation.

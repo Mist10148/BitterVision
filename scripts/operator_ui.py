@@ -136,8 +136,25 @@ def operator_status(interaction, covered, tracking, reconstruction=None):
         return f"{prefix}EMOTIONAL THREAT DETECTED | {detail}"
     if state == InteractionState.CANDIDATE:
         return f"CANDIDATE | {interaction.qualifying_duration:.2f}s observed | {interaction.progress:.0%}"
-    if any(o.status in ("ambiguous", "unavailable") for o in tracking.observations) or tracking.lost_tracks:
-        return "TRACKING UNCERTAIN - searching for reliable participants"
+    # Tracked IDs are exactly the observations hug evidence may pair; nothing here starts timing.
+    tracked = sorted(o.track_id for o in tracking.observations if o.status in ("new", "matched"))
+    if any(o.status == "ambiguous" for o in tracking.observations):
+        return "TRACKING UNCERTAIN - identity ambiguous; no pair designated"
+    if len(tracked) > 2:
+        return f"{len(tracked)} PARTICIPANTS TRACKED - no partner pair designated; waiting for one qualifying pair"
+    if len(tracked) == 2:
+        return f"PAIR TRACKED - IDs {tracked[0]}/{tracked[1]} evaluating; no hug yet"
+    unconfirmed = any(o.status == "unavailable" for o in tracking.observations)
+    if tracked and tracking.lost_tracks:
+        lost = max(tracking.lost_tracks, key=lambda track: track.last_seen)
+        seen = "; another person seen, torso unconfirmed" if unconfirmed else ""
+        return f"PARTNER TEMPORARILY LOST - ID {lost.track_id} unseen {lost.age_seconds:.1f}s; tracking ID {tracked[0]}{seen}"
+    if unconfirmed:
+        return "PARTICIPANT SEEN, TORSO NOT CONFIRMED - hips/shoulders not confidently in frame"
+    if tracked:
+        return f"ONE PARTICIPANT TRACKED (ID {tracked[0]}) - partner not detected; overlap can hide a person"
+    if tracking.lost_tracks:
+        return "TRACKING UNCERTAIN - participants lost; searching"
     return "SEARCHING - looking for one qualifying pair"
 
 

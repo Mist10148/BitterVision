@@ -287,6 +287,8 @@ Next action (if incomplete): The operator should identify the intended camera, s
 AI usage entry (if applicable): AI-007 in docs/AI_DISCLOSURE.md.
 ```
 
+**November 24, 2026 update (screen-crop replay, not a live trial):** Full float16 v1 was compared with Lite on a local operator recording. Full lost pairs in every window (e.g. 62→48 apart, 19→7 side-by-side), produced more new IDs, and reached p95 ≈108 ms; it was not adopted. Neither model detects the second person during contact on this footage (0/70 pair samples). The live model-size comparison and the hug-interval observations above stay open until a staged webcam trial. See the November 24 section of `docs/TEST_REPORT.md`.
+
 ### Task 1.5 — Run the first real inpainting experiment on the RTX 4050
 
 - [x] Choose a traceable pretrained LaMa/Big-LaMa checkpoint and an inference integration; inspect checkpoint and wrapper provenance/terms separately.
@@ -381,6 +383,8 @@ Definition evidence: [Technical notes](TECHNICAL.md) contain the initial rule, w
 
 **Task 2.1 coding evidence — November 9, 2026 (PHT):** The user-approved coding scope is implemented in `scripts/perception.py` and the opt-in `--tracking` diagnostic. Typed frame/observation/result records preserve source coordinates and actual read time. Matching is one-to-one, gated, and conservative; ambiguous observations have no ID, lost summaries carry no stale masks, and IDs are not reused after reset. `tests/test_perception.py` covers adapter validation, reorder/mask ownership, crossing/bystander competition, loss/re-entry, timestamp ordering, resets, and mocked diagnostic integration. Full verification commands/results and the local CPU-only test-environment limitation are recorded in `docs/TEST_REPORT.md`. No webcam or participant trial, human review, threshold calibration, or live identity reliability is claimed. Task 2.1 coding completion does not close its live-validation item or the Phase 1 feasibility gaps. AI usage: AI-010.
 
+**November 24, 2026 update:** A local operator-recording replay showed stable IDs whenever two poses are detected (0.1–0.2 s dropouts recover the same ID), but one confirmed ID transfer while only one pose was detected during contact (46.6–48.8 s). Tracker gate and timeout variants did not help and were not adopted. New tests cover two→one→two recovery, weak hip presence and a bystander next to a partner. The live-validation item above stays open. See the November 24 section of `docs/TEST_REPORT.md`.
+
 ### Task 2.2 — Implement the sustained-hug evidence calculation
 
 - [x] Calculate normalized torso proximity in consistent pixel coordinates, accounting for image aspect ratio.
@@ -447,6 +451,8 @@ Definition evidence: [Technical notes](TECHNICAL.md) contain the initial rule, w
 **Done when:** Another team member can operate the working detection/cover prototype using the displayed controls.
 
 **Task 2.5 coding evidence — November 9, 2026 (PHT):** Coding complete; live operator validation, calibration, and human review pending. Opt-in `--operator` adds aligned comparison images, explicit statuses/help, Single Defense Mode/reset controls, three provisional geometry presets with trackbar/keyboard synchronization, optional separate debug, and bounded application timing. All 129 tests passed, including 16 new preset/control/render/timing/integration checks. Direct/package help, compilation, whitespace checks, and synthetic visual inspection passed. No dependency was added or webcam/model inference run. Live moving-participant controls, native trackbar usability, actual hardware latency, clean physical restart, and another teammate's operating trial remain open; see `docs/TEST_REPORT.md`. The two unchecked items retain these live requirements. AI usage: AI-014.
+
+**November 24, 2026 update:** Idle status now distinguishes PAIR TRACKED (evaluating; no hug yet), PARTNER TEMPORARILY LOST, ONE PARTICIPANT TRACKED, torso not confirmed, and ambiguous identity with no pair designated; debug skeleton colors follow the track ID, and uncertain skeletons are gray with status words. Each state is text-labeled, but the readable-contrast and clean exit/restart item stays open until a live operator check. See the November 24 section of `docs/TEST_REPORT.md`.
 
 ### Task 2.6 — Connect an early asynchronous reconstruction worker
 

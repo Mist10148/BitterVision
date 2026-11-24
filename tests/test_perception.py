@@ -9,7 +9,7 @@ import numpy as np
 from scripts.perception import (
     FrameMetadata, ParticipantTracker, TrackerConfig, Transform, adapt_result,
 )
-from scripts.pose_diagnostic import _build_dashboard, _tracking_label, run_diagnostic
+from scripts.pose_diagnostic import TRACK_COLORS, _build_dashboard, _tracking_label, run_diagnostic
 
 
 def pose(x=200, y=220, length=100, visibility=1.0, presence=1.0):
@@ -190,6 +190,36 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(result.observations[0].track_id, 3)
         self.assertEqual(result.lost_tracks, ())
 
+    def test_weak_hip_presence_is_unavailable_without_affecting_partner(self):
+        weak = pose(450)
+        for index in (23, 24):
+            weak[index].presence = 0.2
+        result = self.update(1, 1, pose(150), weak)
+        self.assertEqual((result.observations[0].track_id, result.observations[0].status), (1, "new"))
+        self.assertEqual((result.observations[1].track_id, result.observations[1].status), (None, "unavailable"))
+        self.assertTrue(any("torso confidence" in reason for reason in result.observations[1].reasons))
+
+    def test_two_one_two_recovers_ids_with_only_current_masks(self):
+        masks = [np.full((480, 640), 0.1), np.full((480, 640), 0.9)]
+        self.update(1, 1, pose(150), pose(450), masks=masks)
+        single = self.update(2, 1.1, pose(152), masks=[np.full((480, 640), 0.3)])
+        self.assertEqual(single.observations[0].track_id, 1)
+        self.assertEqual([track.track_id for track in single.lost_tracks], [2])
+        self.assertFalse(hasattr(single.lost_tracks[0], "mask"))
+        back = self.update(3, 1.3, pose(455), pose(150), masks=[np.full((480, 640), 0.6), np.full((480, 640), 0.4)])
+        self.assertEqual([o.track_id for o in back.observations], [2, 1])
+        self.assertTrue(all(o.status == "matched" for o in back.observations))
+        self.assertAlmostEqual(float(back.observations[0].mask[0, 0]), 0.6)
+        self.assertAlmostEqual(float(back.observations[1].mask[0, 0]), 0.4)
+
+    def test_bystander_near_partner_is_ambiguous_without_swap_or_new_ids(self):
+        self.update(1, 1, pose(200), pose(450))
+        crowded = self.update(2, 1.1, pose(195), pose(450), pose(205))
+        self.assertEqual([o.track_id for o in crowded.observations], [None, 2, None])
+        self.assertEqual([o.status for o in crowded.observations], ["ambiguous", "matched", "ambiguous"])
+        resolved = self.update(3, 1.2, pose(450), pose(200))
+        self.assertEqual([o.track_id for o in resolved.observations], [2, 1])
+
     def test_irregular_timestamps_and_bounded_prediction(self):
         self.update(1, 1, pose(100))
         self.assertEqual(self.update(2, 1.01, pose(110)).observations[0].track_id, 1)
@@ -208,6 +238,37 @@ class TrackingDashboardTest(unittest.TestCase):
                                      types.SimpleNamespace(), 1, 1_000_000_000, 0, None, False, tracked)
         self.assertTrue(dashboard[350, 640 + 500].any())
         self.assertFalse(dashboard[350, 640 + 100].any())
+
+    @staticmethod
+    def draw(tracked, sequence, timestamp):
+        return _build_dashboard(cv2, np, np.zeros((480, 640, 3), dtype=np.uint8), types.SimpleNamespace(),
+                                sequence, int(timestamp * 1e9), 0, None, False, tracked)
+
+    def test_skeleton_color_follows_track_id_across_slot_reordering(self):
+        tracker = ParticipantTracker()
+        first = self.draw(tracker.update(frame(1, 1, [pose(150), pose(450)])), 1, 1)
+        second = self.draw(tracker.update(frame(2, 1.1, [pose(450), pose(150)])), 2, 1.1)
+        # y=245 lies on the shoulder-hip segment below the label baseline.
+        np.testing.assert_array_equal(first[245, 150], TRACK_COLORS[0])
+        np.testing.assert_array_equal(second[245, 150], TRACK_COLORS[0])
+        np.testing.assert_array_equal(first[245, 450], TRACK_COLORS[1])
+        np.testing.assert_array_equal(second[245, 450], TRACK_COLORS[1])
+
+    def test_uncertain_skeletons_are_gray_and_explain_rejected_torso(self):
+        weak = pose(450)
+        for index in (23, 24):
+            weak[index].presence = 0.2
+        tracker = ParticipantTracker()
+        tracker.update(frame(1, 1, [pose(200)]))
+        tracked = tracker.update(frame(2, 1.1, [pose(195), pose(205), weak]))
+        with patch.object(cv2, "putText", wraps=cv2.putText) as text:
+            dashboard = self.draw(tracked, 2, 1.1)
+        labels = [call.args[1] for call in text.call_args_list]
+        self.assertIn("ID ? unavailable", labels)
+        self.assertIn("torso unconfirmed", labels)
+        self.assertNotIn(tuple(dashboard[245, 450]), {tuple(color) for color in TRACK_COLORS})
+        self.assertTrue((dashboard[245, 450] > 0).any())
+        self.assertTrue(all(abs(int(c) - 150) < 60 for c in dashboard[245, 450]))
 
     def test_runner_opt_in_uses_read_clock_and_cleans_up(self):
         for enabled in (False, True):

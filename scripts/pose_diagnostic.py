@@ -55,6 +55,9 @@ SCENARIOS = {
     ord("6"): ("bystander", 3),
 }
 POSE_COLORS = ((40, 220, 255), (255, 180, 40), (80, 255, 90))
+# Tracked skeletons take their color from the persistent ID; uncertain ones are thin gray.
+TRACK_COLORS = POSE_COLORS + ((230, 90, 255), (60, 120, 255), (255, 255, 120))
+UNCERTAIN_COLOR = (150, 150, 150)
 POSE_CONNECTIONS = (
     (0, 1), (1, 2), (2, 3), (3, 7), (0, 4), (4, 5), (5, 6), (6, 8), (9, 10),
     (11, 12), (11, 13), (13, 15), (15, 17), (15, 19), (15, 21), (17, 19),
@@ -97,11 +100,12 @@ def _timestamp_ms(read_ns, start_ns, previous_ms):
     return elapsed_ms if previous_ms is None else max(previous_ms + 1, elapsed_ms)
 
 
-def _draw_pose_landmarks(cv2, display, poses):
+def _draw_pose_landmarks(cv2, display, poses, colors=None):
     height, width = display.shape[:2]
     low_visibility = []
     for pose_index, landmarks in enumerate(poses[:MAX_POSES]):
-        color = POSE_COLORS[pose_index]
+        color = colors[pose_index] if colors else POSE_COLORS[pose_index]
+        thickness = 1 if color == UNCERTAIN_COLOR else 2
         points = []
         for landmark_index, landmark in enumerate(landmarks):
             x = int(round(landmark.x * width))
@@ -112,7 +116,7 @@ def _draw_pose_landmarks(cv2, display, poses):
                 low_visibility.append((pose_index, landmark_index))
         for start, end in POSE_CONNECTIONS:
             if start < len(points) and end < len(points) and points[start] and points[end]:
-                cv2.line(display, points[start], points[end], color, 2, cv2.LINE_AA)
+                cv2.line(display, points[start], points[end], color, thickness, cv2.LINE_AA)
         for landmark_index, point in enumerate(points):
             if point is not None:
                 visibility = getattr(landmarks[landmark_index], "visibility", 1.0)
@@ -177,6 +181,31 @@ def _tracking_label(observation):
     return f"{identity} {observation.status}"
 
 
+def _identity_color(observation):
+    if observation.track_id is None:
+        return UNCERTAIN_COLOR
+    return TRACK_COLORS[(observation.track_id - 1) % len(TRACK_COLORS)]
+
+
+def _skeleton_label(observation):
+    """On-body label lines: status word always present, plus why a seen torso is unusable."""
+    lines = [_tracking_label(observation)]
+    if observation.status == "unavailable" and any("torso confidence" in r for r in observation.reasons):
+        lines.append("torso unconfirmed")
+    return lines
+
+
+def _label_anchor(observation):
+    if observation.torso_center is not None:
+        return observation.torso_center
+    if len(observation.landmarks) == 33:
+        left, right = observation.landmarks[11], observation.landmarks[12]
+        anchor = (left.x / 2 + right.x / 2, left.y / 2 + right.y / 2)
+        if all(math.isfinite(value) for value in anchor):
+            return anchor
+    return None
+
+
 def _build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenario, warmup, tracking=None):
     poses = list(getattr(result, "pose_landmarks", None) or [])
     masks = list(getattr(result, "segmentation_masks", None) or [])
@@ -190,15 +219,22 @@ def _build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenar
                   for p in observation.landmarks] for observation in tracking.observations]
         masks = [observation.mask for observation in tracking.observations]
     source = frame.copy()
-    low_visibility = _draw_pose_landmarks(cv2, source, poses)
+    colors = [_identity_color(o) for o in tracking.observations] if tracking is not None else None
+    low_visibility = _draw_pose_landmarks(cv2, source, poses, colors)
     if tracking is not None:
         for observation in tracking.observations:
-            if observation.torso_center is not None:
-                x, y = observation.torso_center
-                x = int(max(0, min(width - 1, x)))
-                y = int(min(height - 1, max(100, y)))
-                cv2.putText(source, _tracking_label(observation), (x, y), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.5, (255, 255, 255), 1, cv2.LINE_AA)
+            anchor = _label_anchor(observation)
+            if anchor is not None:
+                lines = _skeleton_label(observation)
+                for index, label in enumerate(lines):
+                    text_width = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)[0][0]
+                    # Keep the whole label inside the frame instead of clipping at the edge.
+                    x = int(max(0, min(width - 1 - text_width, anchor[0])))
+                    y = int(min(height - 1, max(100, anchor[1]) + index * 18))
+                    # Dark outline keeps colored labels readable on any background.
+                    cv2.putText(source, label, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3, cv2.LINE_AA)
+                    cv2.putText(source, label, (x, y), cv2.FONT_HERSHEY_SIMPLEX,
+                                0.5, _identity_color(observation), 1, cv2.LINE_AA)
     active = f"interval={scenario[0]} expected={scenario[1]}" if scenario else "interval=none"
     warm = f"warm-up (first {WARMUP_FRAMES} processed)" if warmup else "timing active"
     header = [
@@ -251,10 +287,11 @@ def _build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenar
         if tracking is not None and slot < len(tracking.observations):
             observation = tracking.observations[slot]
             panel = _caption(cv2, panel, (
-                f"Frame {sequence} | slot {slot} | {_tracking_label(observation)}",
+                f"Frame {sequence} | slot {slot} | {_tracking_label(observation)} | color follows ID",
                 "Source-aligned probability mask" if observation.mask is not None else "Mask unavailable; overlay suppressed",
                 "; ".join(observation.reasons)[:100] or "Identity matching is provisional; validate with participants",
             ))
+            cv2.rectangle(panel, (panel.shape[1] - 26, 6), (panel.shape[1] - 8, 24), _identity_color(observation), -1)
         panels.append(panel)
     return np.vstack((np.hstack(panels[:2]), np.hstack(panels[2:])))
 
