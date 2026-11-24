@@ -1029,3 +1029,44 @@ during contact on this footage the second person is not detected, so hug evidenc
 cannot be evaluated there. The next step is a live webcam trial with full-body
 framing (hips inside the frame) at the real camera resolution to measure whether
 two poses survive contact without the screen-crop degradation.
+
+### Follow-up: masked second detection pass
+
+`SecondPassLandmarker` in `scripts/pose_diagnostic.py` (returned by
+`_make_landmarker`, so both the diagnostic and `PerceptionWorker` paths use it):
+when VIDEO-mode detection returns exactly one pose with a mask, it fills that
+person's dilated mask with gray and runs a separate IMAGE-mode Lite instance on
+the copy. One extra pose is added only when its torso lies outside the blanked
+region and more than half a mean torso length from the first torso. Tracker,
+evidence, interaction and cover code are unchanged.
+
+Same screen-crop replay, plain Lite vs second pass:
+
+| Window | Pairs (plain → second pass) | Consecutive pair samples | Longest gap without a pair |
+|---|---|---|---|
+| [8,16) apart → approach | 62/80 → 68/80 | 56 → 60 | 1.0 → 0.2 s |
+| [16,23) first hug | 0/70 → 15/70 | 0 → 10 | 7.0 → 4.7 s |
+| [40,42.2) side by side | 10/22 → 12/22 | 4 → 6 | 0.3 → 0.3 s |
+| [42.2,49) second hug | 1/68 → 30/68 | 0 → 20 | 6.7 → 1.2 s |
+
+- Near-duplicate torsos unchanged (5 and 0). Gained pairs checked by eye at
+  16.1, 44.8 and 47.3 s: the second skeleton is on the second person. Results
+  are deterministic across repeated runs.
+- Per-frame detection time, quiet laptop, two interleaved runs: plain p50 ≈ 21–25 /
+  p95 ≈ 30–37 ms; second pass p50 ≈ 31–42 / p95 ≈ 44–46 ms. Under heavy background
+  load the same comparison measured p95 ≈ 72 vs 114–120 ms, so live timing must be
+  confirmed on the operator laptop.
+- Every-other-frame variant rejected: pairs in the two hugs dropped to 7 and 15,
+  and consecutive pair samples fell to 0. Hug timing only accumulates between
+  consecutive qualifying frames, so those pairs could not time a hug.
+- Not fixed: the deepest contact (18.3–23 s) still yields one pose, and an ID
+  transfer remains in the second approach. ID 1 moves to the white-shirt
+  participant at ≈43.4 s, when detection returns one merged pose, and returns at ≈48.3 s.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Unit suite | PASSED | 228 tests OK; 4 new `SecondPassTest` cases (partner added with own mask and only the first person blanked; duplicates inside the mask or near the first torso rejected; skipped unless exactly one pose with a mask; both models released on close). |
+| Production `_make_landmarker` replay | PASSED | Pairs [8,16) 68, [16,23) 15, [40,50) 50, matching the experiment. |
+| `PoseEngine` smoke on a replay frame | PASSED | Engine with the wrapper returned an observation and mask without error. |
+| ID continuity through contact | FAILED | ID transfer at ≈43.4–48.3 s persists. |
+| Live webcam/operator trial | COULD-NOT-RUN | No consented participants or operator session available. |

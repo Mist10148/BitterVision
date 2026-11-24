@@ -287,7 +287,7 @@ Next action (if incomplete): The operator should identify the intended camera, s
 AI usage entry (if applicable): AI-007 in docs/AI_DISCLOSURE.md.
 ```
 
-**November 24, 2026 update (screen-crop replay, not a live trial):** Full float16 v1 was compared with Lite on a local operator recording. Full lost pairs in every window (e.g. 62→48 apart, 19→7 side-by-side), produced more new IDs, and reached p95 ≈108 ms; it was not adopted. Neither model detects the second person during contact on this footage (0/70 pair samples). The live model-size comparison and the hug-interval observations above stay open until a staged webcam trial. See the November 24 section of `docs/TEST_REPORT.md`.
+**November 24, 2026 update (screen-crop replay, not a live trial):** Full float16 v1 was compared with Lite on a local operator recording. Full lost pairs in every window (e.g. 62→48 apart, 19→7 side-by-side), produced more new IDs, and reached p95 ≈108 ms; it was not adopted. Neither model detects the second person during contact on this footage (0/70 pair samples). The live model-size comparison and the hug-interval observations above stay open until a staged webcam trial. See the November 24 section of `docs/TEST_REPORT.md`. A masked second detection pass (blank the one detected person, detect again) was then added: replay pair samples during the two hugs rose from 0/70 to 15/70 and from 1/68 to 30/68, with no extra duplicates and p95 ≈ 44–46 ms on a quiet laptop. The deepest contact still shows one person; live validation remains open.
 
 ### Task 1.5 — Run the first real inpainting experiment on the RTX 4050
 

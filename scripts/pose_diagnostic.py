@@ -75,13 +75,13 @@ def _sha256(path):
     return digest.hexdigest().upper()
 
 
-def _make_landmarker(mp, model_path):
+def _landmarker(mp, model_path, running_mode):
     options = mp.tasks.vision.PoseLandmarkerOptions(
         base_options=mp.tasks.BaseOptions(
             model_asset_path=str(model_path),
             delegate=mp.tasks.BaseOptions.Delegate.CPU,
         ),
-        running_mode=mp.tasks.vision.RunningMode.VIDEO,
+        running_mode=running_mode,
         num_poses=MAX_POSES,
         min_pose_detection_confidence=0.5,
         min_pose_presence_confidence=0.5,
@@ -89,6 +89,77 @@ def _make_landmarker(mp, model_path):
         output_segmentation_masks=True,
     )
     return mp.tasks.vision.PoseLandmarker.create_from_options(options)
+
+
+def _make_landmarker(mp, model_path):
+    modes = mp.tasks.vision.RunningMode
+    # IMAGE mode keeps the doctored second-pass input out of VIDEO-mode temporal state.
+    return SecondPassLandmarker(mp, _landmarker(mp, model_path, modes.VIDEO),
+                                _landmarker(mp, model_path, modes.IMAGE))
+
+
+def _torso_px(pose, width, height):
+    points = [(pose[i].x * width, pose[i].y * height) for i in (11, 12, 23, 24)]
+    shoulder = ((points[0][0] + points[1][0]) / 2, (points[0][1] + points[1][1]) / 2)
+    hip = ((points[2][0] + points[3][0]) / 2, (points[2][1] + points[3][1]) / 2)
+    center = (shoulder[0] / 2 + hip[0] / 2, shoulder[1] / 2 + hip[1] / 2)
+    return center, max(1.0, math.dist(shoulder, hip))
+
+
+class SecondPassLandmarker:
+    """When only one person is found, blank that person's mask and look once more for a partner.
+
+    Overlapping people often hide the second pose from the detector; removing the first
+    body exposes it. At most one extra pose is added, and only if its torso lies outside
+    the blanked region and away from the first torso, so it cannot duplicate person one.
+    """
+
+    FILL = 127
+    DILATION = 9  # px kernel; covers soft mask edges so the first body is not re-detected
+
+    def __init__(self, mp, video, image):
+        import cv2
+        import numpy
+        self.mp, self.cv2, self.np = mp, cv2, numpy
+        self.video, self.image = video, image
+
+    def detect_for_video(self, image, timestamp_ms):
+        result = self.video.detect_for_video(image, timestamp_ms)
+        poses = list(getattr(result, "pose_landmarks", None) or [])
+        masks = list(getattr(result, "segmentation_masks", None) or [])
+        # Runs on every one-person frame: hug timing needs pairs on consecutive frames.
+        if len(poses) != 1 or len(masks) != 1:
+            return result
+        np, cv2 = self.np, self.cv2
+        rgb = np.asarray(image.numpy_view())
+        mask = _mask_array(masks[0], np)
+        if mask is None or rgb.ndim != 3 or mask.shape != rgb.shape[:2]:
+            return result
+        covered = cv2.dilate((mask > 0.5).astype(np.uint8), np.ones((self.DILATION, self.DILATION), np.uint8))
+        doctored = rgb.copy()
+        doctored[covered > 0] = self.FILL
+        extra = self.image.detect(self.mp.Image(image_format=self.mp.ImageFormat.SRGB,
+                                                data=np.ascontiguousarray(doctored)))
+        height, width = covered.shape
+        first_center, first_length = _torso_px(poses[0], width, height)
+        for pose, extra_mask in zip(getattr(extra, "pose_landmarks", None) or [],
+                                    getattr(extra, "segmentation_masks", None) or []):
+            if len(pose) != 33:
+                continue
+            (x, y), length = _torso_px(pose, width, height)
+            if not all(math.isfinite(value) for value in (x, y, length)):
+                continue
+            inside = 0 <= x < width and 0 <= y < height and covered[int(y), int(x)]
+            if inside or math.dist((x, y), first_center) < 0.5 * (length + first_length) / 2:
+                continue
+            return SimpleNamespace(pose_landmarks=poses + [pose], segmentation_masks=masks + [extra_mask])
+        return result
+
+    def close(self):
+        try:
+            self.video.close()
+        finally:
+            self.image.close()
 
 
 def _bgr_to_rgb(frame, cv2, np):
@@ -542,7 +613,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
         print(
             f"Model={model_name} path={model_path} sha256={checksum} "
             "delegate=CPU mode=VIDEO num_poses=3 segmentation_masks=True "
-            "confidence=(0.5,0.5,0.5)"
+            "confidence=(0.5,0.5,0.5) second_pass=masked-partner"
         )
         if reconstruct:
             perception_worker = (perception_factory or PerceptionWorker)(model_path)

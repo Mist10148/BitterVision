@@ -258,4 +258,9 @@ explained torso rejection) and `scripts/operator_ui.py` (pair / partner-lost /
 one-participant status wording), with tests in `tests/test_perception.py` and
 `tests/test_operator_ui.py`. Results are in the November 24 section of
 `docs/TEST_REPORT.md`. No hug thresholds were changed, no live camera trial was
-run, no sub-agents were used, and no commit was made. Human review pending.
+run, no sub-agents were used, and commits/pushes were made only when the team
+member asked. Human review pending.
+At the team member's request it then added a masked second detection pass
+(`SecondPassLandmarker` in `scripts/pose_diagnostic.py`, tests in
+`tests/test_pose_diagnostic.py`), measured on the same local replay; an
+every-other-frame variant was measured and rejected.
