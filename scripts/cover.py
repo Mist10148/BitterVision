@@ -1,4 +1,4 @@
-"""Current-frame selected-pair covering; no historical masks or reconstruction."""
+"""Selected-pair covering and bounded short-gap stabilization."""
 
 from dataclasses import dataclass
 import math
@@ -46,6 +46,72 @@ class CoverResult:
     alpha: np.ndarray
     status: str
     reasons: tuple[str, ...]
+    estimated: bool = False
+
+
+class CoverStabilizer:
+    """Use a padded pair envelope and briefly hold it through empty detector frames.
+
+    This intentionally covers some background. It cannot prove that a person is fully
+    inside the envelope, and is disabled whenever another observation could be a bystander.
+    """
+
+    def __init__(self, hold_seconds=0.6, padding=0.08):
+        self.hold_seconds = hold_seconds
+        self.padding = padding
+        self.reset()
+
+    def reset(self):
+        self.key = self.bounds = self.last_fresh = None
+
+    def update(self, frame, tracking, interaction, config=None):
+        metadata = tracking.metadata
+        base = apply_cover(frame, metadata, tracking, interaction, config)
+        key = (metadata.scene_generation, metadata.width, metadata.height, metadata.transform,
+               interaction.interaction_generation, interaction.active_pair)
+        if key != self.key:
+            self.reset()
+            self.key = key
+        if interaction.state not in (InteractionState.CONFIRMED, InteractionState.RELEASING):
+            self.reset()
+            return base
+        observations = tracking.observations
+        pair = interaction.active_pair or ()
+        if len(observations) > 2 or any(o.track_id is not None and o.track_id not in pair
+                                       for o in observations):
+            self.bounds = self.last_fresh = None
+            return base
+        fresh = base.status in ("covering", "partial") and base.target_mask.any()
+        # Do not expand across an ambiguous second observation or a protected bystander.
+        permitted = ((interaction.identity_trusted and len(observations) == 2
+                      and all(o.track_id in pair for o in observations))
+                     or (interaction.blended_index is not None and len(observations) == 1))
+        if fresh and permitted:
+            ys, xs = np.nonzero(base.target_mask)
+            bounds = (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
+            if interaction.blended_index is not None and self.bounds is not None:
+                bounds = (min(bounds[0], self.bounds[0]), min(bounds[1], self.bounds[1]),
+                          max(bounds[2], self.bounds[2]), max(bounds[3], self.bounds[3]))
+            self.bounds, self.last_fresh = bounds, metadata.timestamp
+        elif observations:
+            self.bounds = self.last_fresh = None
+            return base
+        elif not (self.bounds is not None and self.last_fresh is not None
+                  and 0 <= metadata.timestamp - self.last_fresh <= self.hold_seconds):
+            return base
+        x0, y0, x1, y1 = self.bounds
+        pad_x = max(2, round((x1 - x0) * self.padding))
+        pad_y = max(2, round((y1 - y0) * self.padding))
+        x0, y0 = max(0, x0 - pad_x), max(0, y0 - pad_y)
+        x1, y1 = min(metadata.width, x1 + pad_x), min(metadata.height, y1 + pad_y)
+        target = np.zeros((metadata.height, metadata.width), dtype=bool)
+        target[y0:y1, x0:x1] = True
+        alpha = target.astype(np.float32)
+        output = frame.copy()
+        output[target] = 0
+        return CoverResult(metadata, interaction.interaction_generation, interaction.active_pair,
+                           output, target, alpha, "partial",
+                           ("Estimated padded pair area; may include background or miss body parts",), True)
 
 
 def _support(mask, shape, threshold):
@@ -108,6 +174,19 @@ def apply_cover(frame: np.ndarray, metadata: FrameMetadata, tracking: TrackingRe
             or pair[0] >= pair[1]):
         raise ValueError("Active pair must contain two canonical positive track IDs")
     selected = {o.track_id: o for o in tracking.observations if o.track_id in pair}
+    if interaction.blended_index is not None and len(tracking.observations) == 1:
+        observation = tracking.observations[0]
+        support = _support(observation.mask, shape, config.threshold)
+        if observation.result_index == interaction.blended_index and support is not None:
+            min_area, hole_area, dilation, feather = config.scaled(metadata.width, metadata.height)
+            cleaned = _clean(support, min_area, hole_area)
+            if cleaned.any():
+                target[:] = _dilate(cleaned, dilation)
+                distance = cv2.distanceTransform((~target).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+                alpha[:] = np.clip(1 - distance / (feather + 1), 0, 1)
+                alpha[distance > feather] = 0
+                alpha[target] = 1
+                return finish("partial", ["Possible blended pair: current single outline only"])
     if (not interaction.identity_trusted or len(selected) != 2
             or not all(_trusted(o) for o in selected.values())):
         return finish("unavailable", ["Selected identities missing or uncertain; cover suppressed"])

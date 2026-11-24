@@ -68,6 +68,26 @@ class MachineTest(unittest.TestCase):
         self.assertEqual(result.progress, 0)
         self.assertTrue(result.identity_trusted)
 
+    def test_confirmed_pair_holds_one_nearby_outline_but_only_for_bounded_time(self):
+        self.confirm()
+        merged = [observation(None, 250, status="ambiguous")]
+        held = self.step(1.6, pairs=[], observations=merged)
+        self.assertEqual(held.blended_index, 0)
+        self.assertFalse(held.identity_trusted)
+        for tick in range(17, 97):
+            held = self.step(tick / 10, pairs=[], observations=merged)
+        held = self.step(9.7, pairs=[], observations=merged)
+        self.assertIsNone(held.blended_index)
+        self.assertEqual(held.state, InteractionState.RELEASING)
+
+    def test_blend_hold_rejects_far_outline_and_multiple_observations(self):
+        self.confirm()
+        far = self.step(1.6, pairs=[], observations=[observation(None, 600, status="ambiguous")])
+        self.assertIsNone(far.blended_index)
+        others = self.step(1.7, pairs=[], observations=[observation(None, 250, status="ambiguous"),
+                                                          observation(3, 450)])
+        self.assertIsNone(others.blended_index)
+
     def test_multiple_passing_pairs_wait_but_existing_candidate_is_retained(self):
         people = [observation(), observation(2, 300), observation(3, 400)]
         pairs = [((1, 2), "pass"), ((2, 3), "pass")]
@@ -343,7 +363,7 @@ class PipelineTest(unittest.TestCase):
                 events.append(result.confirmation_event)
         self.assertEqual(len(events), 1)
         # Candidate starts at 0.1 s (first matched frame); 1.2 s of observed hugging confirms at 1.3 s.
-        self.assertAlmostEqual(events[0].metadata.timestamp, 1.3)
+        self.assertAlmostEqual(events[0].metadata.timestamp, 0.9)
         self.assertEqual(result.state, InteractionState.CONFIRMED)
 
     def test_new_defaults_hold_through_a_one_second_blend_but_not_longer(self):

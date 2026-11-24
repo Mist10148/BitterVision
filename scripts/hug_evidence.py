@@ -28,9 +28,9 @@ class HugEvidenceConfig:
     max_distance_increase: float = 0.25
     # Hugging bodies touch; people standing side by side do not. Provisional values from one
     # screen-crop recording: hugs median 0.05-0.06 contact, side by side / apart 0.00.
-    contact: float = 0.02
+    contact: float = 0.01
     contact_dilation: float = 0.13  # outline growth in mean torso lengths before testing contact
-    raised_wrist: float = 0.8  # wrist at most this many torso lengths below own shoulders
+    raised_wrist: float = 1.0  # allows a lower arm position in a partial embrace
 
     def __post_init__(self):
         if any(not math.isfinite(v) or v <= 0 for v in vars(self).values()):

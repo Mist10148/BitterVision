@@ -273,3 +273,17 @@ the team member's request, it revised the hug rule (`scripts/hug_evidence.py`,
 `scripts/perception.py`, evidence panel in `scripts/pose_diagnostic.py`).
 It updated the affected tests and `docs/TECHNICAL.md`, and chose provisional
 thresholds by eye-labeling intervals of the same local recording.
+
+On November 24, at the team member's request and after approval of a plan, OpenAI Codex
+modified the live hug timing, contact and arm thresholds and added a bounded single-outline
+hold, cover and reconstruction behavior for a possibly merged confirmed pair. It added
+automated tests, replayed the existing private recording locally and produced an offline
+comparison video; footage was not uploaded or committed. The hold is heuristic and can
+cover an incomplete outline or remain active after separation. Live testing and human
+review remain pending.
+
+At the team member's subsequent request, OpenAI Codex added a padded pair envelope
+and a bounded empty-detection hold to the live cover and reconstruction pipeline,
+with automated tests and an offline replay of the same local private recording.
+The resulting estimate is partial and may hide background or miss body parts. It
+has not been validated in a live participant trial.

@@ -1071,6 +1071,37 @@ Same screen-crop replay, plain Lite vs second pass:
 | ID continuity through contact | FAILED | ID transfer at ≈43.4–48.3 s persists. |
 | Live webcam/operator trial | COULD-NOT-RUN | No consented participants or operator session available. |
 
+## Live hug and blend hold revision — November 24, 2026
+
+After user approval, the live pipeline was changed to confirm after 0.8 seconds of qualifying evidence, use contact 0.01 and raised-wrist 1.0, and temporarily use a single nearby current outline after a confirmed pair blends. The hold is capped at eight continuous seconds, and other identity loss still follows release; a merged outline remains identity-untrusted and partial. Reconstruction accepts this explicitly marked partial cover. These are provisional heuristics, not verified participant identity or complete segmentation.
+
+The existing private OBS recording was replayed locally, every sixth frame, using the same original-camera crop and High preset described above. The interaction pipeline confirmed at 17.0 s and 43.3 s. Current cover was available for 44/75 sampled frames in the first labeled hug (15.6–23.0 s), and 50/63 in the second (42.5–48.7 s). Cover appeared in 14/20 samples in the uncertain after-hug interval (23.3–25.2 s) and 10/33 samples while separating (48.8–52.0 s). It appeared in 0/99 apart and 0/59 side-by-side samples. These counts include partial masks; they do not prove both people were fully hidden. Cover flickers. No independent new negative interactions were available.
+
+An offline side-by-side video was rendered locally with current detection and cover plus Big-LaMa per eligible frame. It is not a recording of the live asynchronous cache or a live performance measurement. It reconstructed 118 sampled frames. The existing private footage and resulting video stayed local.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Full automated suite | PASSED | 241 tests in 54.703 s; an additional reconstruction-controller blend test added afterward passed separately. |
+| Existing recording replay | PASSED | Both labeled hugs confirmed; apart and side-by-side windows had no cover. |
+| Continuous, complete disappearance | FAILED | Coverage flickered, current single-person masks may omit body parts, and cover persisted into after-hug/separating intervals. |
+| Live application with participants | COULD-NOT-RUN | No participants or webcam session were available. November 25 trial steps are in `docs/PHASETASK.md`. |
+
+This is a single clip and does not establish detection accuracy for half hugs, selfies, handshakes or passersby. During a single-outline hold one person can leave undetected while the other remains covered; identity is not established. Actual reconstruction quality, real-time behavior, full-body coverage and stopping after separation require the planned live trial.
+
+### Subsequent cover stabilization — November 24, 2026
+
+The live effect now wraps the base cover in a padded bounding envelope and holds the last envelope for up to 0.6 seconds on empty detections. It reports estimated/partial coverage; other observations clear the history so the normal bystander-protected cover applies. The reconstruction controller accepts this bounded estimate. It intentionally includes background, is not a tracked silhouette and cannot ensure that moving or undetected body parts are covered.
+
+The same High-preset, every-sixth-frame replay produced cover on 61/75 first-hug samples and 55/63 second-hug samples, compared with 44/75 and 50/63 before stabilization. It covered 19/20 samples in the uncertain after-hug interval and 10/33 during separation; apart and side-by-side remained 0/99 and 0/59. These numbers measure an effect area, not complete concealment. At one visually inspected sample, 21.0 s, both visible people were hidden by the generated area; that does not establish complete coverage for all frames. The extracted inspection image was deleted.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Automated tests | PASSED | Full suite: 245 tests in 60.575 seconds; after the final ambiguous-observation history-clear fix, 76 affected tests and the expanded history-clear test passed. |
+| Local replay | PASSED | Both hugs confirmed; cover availability improved in these sampled windows. Offline Big-LaMa replay reconstructed 147 frames. |
+| Continuous, complete concealment | FAILED | The effect was not present on every sampled hug frame; masks and padded bounds can still miss body parts. |
+| Stop immediately after separation | FAILED | The effect remained present in some labeled after-hug/separating frames. |
+| Live participant demo | COULD-NOT-RUN | No participant webcam session was conducted. |
+
 ### Follow-up: clothing-color identity and a multi-person detector comparison
 
 **Clothing-color identity (adopted).** `adapt_result(metadata, result, image)` now

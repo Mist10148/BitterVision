@@ -421,6 +421,12 @@ Definition evidence: [Technical notes](TECHNICAL.md) contain the initial rule, w
 
 **November 24, 2026 update:** Timing now credits each observed passing frame with its own frame interval (missing frames add nothing). Missing identity, unavailable cues and momentary arm/contact misses pause a candidate for up to 1.0 s; only separation resets it. Defaults changed to 1.2 s confirmation, 1.0 s pause and 1.5 s release, from one recording; they remain provisional. Limitation: a ≈5 s one-skeleton blend still releases a confirmed hug mid-embrace. Real calibration items above stay open.
 
+**Later November 24 update:** The live app now uses a provisional 0.8 s confirmation, more permissive contact/arm thresholds and a bounded hold for one nearby outline after a confirmed pair blends. This can cover an incomplete outline or continue after someone leaves unseen; it is not proof of two identities. The replay improved but still flickers and sometimes stays active after separation. The earlier figures above describe the previous version; live calibration remains open.
+
+**November 25 live trial with the team member and his brother:** With both participants' consent, run the actual application on the demo laptop and fixed webcam. Frame both full bodies and select High sensitivity. Try several full and half hugs of different lengths, separating fully between trials; also try standing close, a selfie pose, a handshake and walking past. For each attempt note whether the hug was detected, whether both bodies disappeared completely, flicker or delays, whether the effect stopped after separation, and any false trigger. Check reset, exit/restart and reconstruction responsiveness. Record only with both participants' permission; keep footage local and do not commit it. Record the date, settings and honest results in `docs/TEST_REPORT.md`; do not check live-validation tasks until actually completed.
+
+**Later November 24 stabilization:** The live effect now uses a padded pair envelope and a 0.6-second hold through empty detections. This can reduce flicker but may cover background, miss people who move beyond the estimate, and hold after separation. Check the full outline and delay particularly carefully in the live trial; no live items are closed by replay results.
+
 ### Task 2.4 — Build the selected-participant mask and immediate cover
 
 - [x] Associate each usable mask with its corresponding track on the same source frame.

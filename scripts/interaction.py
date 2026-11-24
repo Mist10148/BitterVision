@@ -25,13 +25,13 @@ class InteractionState(str, Enum):
 
 @dataclass(frozen=True)
 class InteractionConfig:
-    # Observed hugging time; provisional from one recording (hugs reached 1.3 s and 1.5 s+ before
-    # bodies blended into one skeleton; non-hug moments peaked at 0.4 s).
-    confirmation_duration: float = 1.2
+    # Observed hugging time, provisional from one recording; shorter for partial embraces.
+    confirmation_duration: float = 0.8
     max_observation_gap: float = 0.2
-    # Hugging bodies blend into one skeleton for up to about a second; pause, don't reset.
+    # Brief candidate misses pause rather than reset.
     unavailable_tolerance: float = 1.0
     release_delay: float = 1.5
+    blend_hold: float = 8.0
 
     def __post_init__(self):
         if any(not math.isfinite(value) or value <= 0 for value in vars(self).values()):
@@ -56,6 +56,7 @@ class InteractionResult:
     reason: str
     interaction_generation: int
     confirmation_event: ConfirmationEvent | None = None
+    blended_index: int | None = None
 
 
 def _trusted(observation):
@@ -90,6 +91,8 @@ class InteractionMachine:
         self._pair = None
         self._duration = 0.0
         self._adverse_since = None
+        self._blend_since = None
+        self._pair_anchor = None
 
     def _invalidate(self, enabled):
         self._generation += 1
@@ -144,12 +147,12 @@ class InteractionMachine:
         self._state = InteractionState.CANDIDATE
         return "Candidate started; observed qualifying time is zero"
 
-    def _finish(self, metadata, trusted_ids, reason, event=None):
+    def _finish(self, metadata, trusted_ids, reason, event=None, blended_index=None):
         self._previous = metadata
         trusted = self._pair is not None and set(self._pair) <= trusted_ids
         return InteractionResult(metadata, self._state, self._pair, self._duration,
                                  min(1.0, self._duration / self.config.confirmation_duration),
-                                 trusted, reason, self._generation, event)
+                                 trusted, reason, self._generation, event, blended_index)
 
     def update(self, tracking: TrackingResult, evidence: EvidenceResult, *, enabled: bool,
                reset: bool = False) -> InteractionResult:
@@ -177,6 +180,11 @@ class InteractionMachine:
         pair = pairs.get(self._pair)
         status = pair.status if pair is not None else "unavailable"
         passing = trusted and status == "pass"
+
+        if trusted and self._pair:
+            selected = [o for o in tracking.observations if o.track_id in self._pair]
+            self._pair_anchor = (tuple(sum(o.torso_center[i] for o in selected) / 2 for i in (0, 1)),
+                                 sum(o.torso_length for o in selected) / 2)
 
         if self._state == InteractionState.CANDIDATE:
             expired_pause = (self._adverse_since is not None
@@ -208,6 +216,26 @@ class InteractionMachine:
                 event = ConfirmationEvent(self._pair, metadata, self._generation)
                 return self._finish(metadata, trusted_ids, "Hug confirmed from observed qualifying time", event)
             return self._finish(metadata, trusted_ids, "Accumulating observed same-pair evidence")
+
+        # A single nearby outline can be the two confirmed people merged by the detector.
+        # Keep this distinct from trusted identity, bounded in time and never include bystanders.
+        if (not trusted and self._pair_anchor and len(tracking.observations) == 1
+                and gap <= config.max_observation_gap + EPSILON):
+            obs = tracking.observations[0]
+            center, scale = self._pair_anchor
+            if (obs.torso_center is not None and obs.torso_length is not None and obs.mask is not None
+                    and math.dist(center, obs.torso_center) <= 1.5 * scale
+                    and obs.torso_length >= 0.4 * scale):
+                if self._blend_since is None:
+                    self._blend_since = now
+                if now - self._blend_since < config.blend_hold:
+                    self._state = InteractionState.CONFIRMED
+                    self._adverse_since = None
+                    self._pair_anchor = (obs.torso_center, scale)
+                    return self._finish(metadata, trusted_ids, "Confirmed pair may be blended; current outline held",
+                                        blended_index=obs.result_index)
+        elif trusted:
+            self._blend_since = None
 
         # Confirmed/releasing pair remains locked; interruption and recovery do not re-emit events.
         if gap > config.max_observation_gap + EPSILON and self._adverse_since is None:

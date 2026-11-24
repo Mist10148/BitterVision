@@ -47,9 +47,9 @@ Only current observations with unique assigned IDs, status `new` or `matched`, 3
 | `reference_tolerance` | 0.2 seconds | Maximum extra age of the sample at or before the look-back target. |
 | `max_pair_gap` | 0.2 seconds | Maximum gap between successive valid pair observations before restarting history. |
 | `max_distance_increase` | 0.25 | Maximum increase in normalized torso separation over the reference interval. |
-| `contact` | 0.02 | Minimum fraction of the smaller body outline touching the other outline. |
+| `contact` | 0.01 | Minimum fraction of the smaller body outline touching the other outline. |
 | `contact_dilation` | 0.13 | Outline growth before the contact test, in mean torso lengths (odd pixel kernel, at least 3 px). |
-| `raised_wrist` | 0.8 | A wrist at most this many own torso lengths below its own shoulders counts as an embracing arm. |
+| `raised_wrist` | 1.0 | A wrist at most this many own torso lengths below its own shoulders counts as an embracing arm. |
 
 All configuration values must be finite and positive; visibility must also be <=1. Threshold comparisons are inclusive. Time comparisons use a 1e-9-second tolerance for floating-point boundary arithmetic.
 
@@ -73,10 +73,11 @@ Combined status is `fail` if any valid cue fails (including movement), `pass` on
 
 | Config field | Default | Meaning |
 | --- | --- | --- |
-| `confirmation_duration` | 1.2 seconds | Observed same-pair passing time required to confirm. |
+| `confirmation_duration` | 0.8 seconds | Observed same-pair passing time required to confirm. |
 | `max_observation_gap` | 0.2 seconds | Largest adjacent observation interval eligible to contribute candidate time. |
 | `unavailable_tolerance` | 1.0 seconds | Maximum candidate pause (missing/ambiguous identity, unavailable cues, or a momentary arm/contact miss) or confirmed-state hold. |
 | `release_delay` | 1.5 seconds | Continuous adverse-evidence time before the confirmed interaction ends. Includes the hold. |
+| `blend_hold` | 8 seconds | Maximum continuous single-outline hold after a confirmed pair merges. |
 
 November 24 values (previously 1.5 / 0.2 / 0.5 seconds) come from one screen-crop recording: hugging bodies blended into one skeleton for up to about a second, the two hugs reached 1.3 s and more than 1.5 s of observed hugging, and non-hug moments peaked at 0.4 s. They are provisional.
 
@@ -88,7 +89,7 @@ The machine begins disabled. When enabled and idle, exactly one current passing 
 
 An existing candidate is retained while its own evidence passes, even if another pair also passes. Each passing observation adds its own sampling interval (<=0.2 seconds). A processed-frame gap over 0.2 seconds, the pair separating (trusted identities with failed proximity), or a pause longer than `unavailable_tolerance` invalidates the candidate. Missing/ambiguous identity, unavailable cues, and momentary arm or contact misses pause it, measured from the first adverse observation, and add no time; only the same pair's own passing evidence resumes it. The current frame may then start a fresh candidate under the idle selection rule; timing never transfers between pairs. Reaching `confirmation_duration` locks the pair and emits one `ConfirmationEvent`; later confirmed frames and recovery do not repeat it.
 
-Confirmed interactions retain their pair while another pair passes. Failed cues or missing/ambiguous identity enter `RELEASING` immediately. Missing identity exposes `identity_trusted=False` immediately, including while the locked pair is retained for release. Unavailable cues with trusted identities can hold `CONFIRMED` for at most `unavailable_tolerance`, then enter `RELEASING`; unavailable evidence never promotes an already releasing interaction. Release expires `release_delay` after the first adverse observation, not after the hold ends. Valid passing evidence from the same trusted pair before expiry restores `CONFIRMED` with no new event.
+Confirmed interactions retain their pair while another pair passes. If a confirmed pair becomes exactly one nearby detected outline, the app may hold and cover that current outline for at most eight seconds, while explicitly marking the identity untrusted and coverage partial. The anchor follows the outline, and the hold requires continuously received frames; multiple observations, a distant outline, reset or scene change suppress it. This is a heuristic, not proof the outline contains both people: a participant can walk away unseen, or the outline may omit part of a body. Other failed cues or missing/ambiguous identity enter `RELEASING`. Unavailable cues with trusted identities can hold `CONFIRMED` for at most `unavailable_tolerance`. Release expires `release_delay` after the first adverse observation. Valid passing evidence from the same trusted pair before expiry restores `CONFIRMED` with no new event.
 
 For confirmed/releasing updates separated by more than `max_observation_gap`, uncertainty starts at the previous update timestamp (or an already earlier adverse timestamp). If that uncertainty reaches the release delay, the old interaction expires before current evidence can recover it. Otherwise valid current evidence may restore the same lock. Release expiry returns to idle, clears timing/pair state, and skips selection on that frame; a subsequent candidate must start from zero.
 
@@ -108,7 +109,7 @@ Automated tests use synthetic observations and mocked capture/model inputs, incl
 
 The result carries `metadata`, `interaction_generation`, `active_pair`, a new composited `frame`, boolean `target_mask`, float32 `alpha`, `status`, and `reasons`. Status is `inactive`, `covering`, `partial`, or `unavailable`. No history, previous target regions, cache, or inpainting results are retained. The caller must supply the actual source frame identified by the explicit metadata; array contents alone cannot prove frame provenance.
 
-Only `CONFIRMED` and `RELEASING` states may render. Both selected observations must currently be reliably matched with trusted torso evidence, and `identity_trusted` must be true. No identity is recovered from old masks. Inactive states return an unchanged copy; identity uncertainty immediately suppresses the effect. Release may retain covering only while current identity remains trusted. Reset, mode-off, scene changes, and completed release follow the existing state machine and therefore clear covering on that processed update.
+Only `CONFIRMED` and `RELEASING` states may render. The base cover uses trusted selected observations or the bounded single-outline blend hold above. The live diagnostic wraps it in `CoverStabilizer`: with only the selected pair or one accepted blend visible, it covers a padded rectangle around their outlines and retains the last envelope through an empty-detection gap for at most 0.6 seconds. The envelope may include background, miss moving or undetected body parts, or remain visible briefly after people move. It is labeled estimated/partial, never establishes identity, and is discarded on interaction or scene reset. With additional or unrelated observations, the stabilizer drops its history and uses the normal bystander-protected cover. Reset, mode-off, scene changes, and completed release clear covering.
 
 ### Provisional morphology and composition
 
@@ -206,7 +207,7 @@ The reconstruction controller owns a source-sized uint8 BGR buffer and a separat
 
 After the worker's epoch/key checks and the controller's current interaction, scene, pair, and request-ID checks, a successful result is validated before admission. Only its boolean generated mask is eligible; copied source pixels outside it never become valid. Existing valid pixels win overlaps, and repeated results do not change them. Scene key changes replace the buffers; explicit reset clears them and advances the worker epoch. Request IDs are not reused on reset, including when the diagnostic's default numeric scene generation remains unchanged.
 
-For each aligned frame, `effect = alpha > 0`, `replacement = effect & validity`, and `fallback = effect & ~validity`, provided the current trusted, bystander-protected cover has an opaque target. This Task 3.4 update extends the earlier opaque-core-only support to the outward feather band. Cached pixels blend with current source pixels through the cover alpha. Alpha is exactly one throughout the target interior; invalid support retains existing cover, and outside-effect pixels remain exact. Same-scene cache survives mode-off and new interactions, but an inactive, suppressed, or untrusted target cannot apply it. Failures retain cover and report unavailable.
+For each aligned frame, `effect = alpha > 0`, `replacement = effect & validity`, and `fallback = effect & ~validity`, provided the current cover has an opaque target and trusted pair identity, the bounded single-outline blend hold, or the short estimated envelope. Cached pixels blend with current source pixels through the cover alpha. Alpha is exactly one throughout the target interior; invalid support retains existing cover, and outside-effect pixels remain exact. Same-scene cache survives mode-off and new interactions, but inactive or suppressed targets cannot apply it. Failures retain cover and report unavailable.
 
 ### Task 3.3 update — live composition and scheduling
 
@@ -218,7 +219,7 @@ Reset increments scene generation, clears cache/association state, invalidates b
 
 The footer/summary distinguishes captured frames, accepted processed frames, replaced pending frames, stale observations/expired held comparisons, and worker-discarded completions. Redraws add no timing samples. Scenario intervals exclude queued source frames captured before the scenario key. Inference timing measures the model call in the child; asynchronous diagnostic-loop timing measures the main-thread iteration and excludes concurrent worker time.
 
-The controller retains one issued active request and at most one newest useful pending original-frame/mask snapshot. Current need excludes valid cache and active support. A completion is accepted only for the issued request and current scene, coordinates, interaction, pair, and trusted identity; it is admitted before the current need is reevaluated and another job is submitted. Cache overlap never overwrites earlier valid pixels. Unsupported downsampled support and pixels not generated by an accepted request are blocked for the interaction to avoid retry loops. Inference errors and timeouts require explicit reset; no parallel GPU job is introduced.
+The controller retains one issued active request and at most one newest useful pending original-frame/mask snapshot. Current need excludes valid cache and active support. A completion is accepted only for the issued request and current scene, coordinates, interaction and pair while trusted identity, the bounded blend hold, or a short estimated envelope remains valid; it is admitted before the current need is reevaluated and another job is submitted. Cache overlap never overwrites earlier valid pixels. Unsupported downsampled support and pixels not generated by an accepted request are blocked for the interaction to avoid retry loops. Inference errors and timeouts require explicit reset; no parallel GPU job is introduced.
 
 The November 16 audit corrected pending snapshot freshness. Advancing source-frame metadata refreshes a useful pending request even when its target mask is unchanged. The issued active request retains its original source and identity. Regression tests verify the refreshed source reaches submission and malformed issued results leave cache storage unchanged.
 

@@ -434,7 +434,8 @@ class ReconstructionController:
             self.pixels = np.zeros((*shape, 3), dtype=np.uint8)
             self.valid = np.zeros(shape, dtype=bool)
         eligible = (interaction.state in (InteractionState.CONFIRMED, InteractionState.RELEASING)
-                    and interaction.identity_trusted and covered.interaction_generation == interaction.interaction_generation
+                    and (interaction.identity_trusted or interaction.blended_index is not None or covered.estimated)
+                    and covered.interaction_generation == interaction.interaction_generation
                     and covered.active_pair == interaction.active_pair)
         key = (m.scene_generation, m.width, m.height, m.transform,
                interaction.interaction_generation, interaction.active_pair) if eligible else None

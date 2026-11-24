@@ -18,7 +18,7 @@ try:
     from .perception_worker import PerceptionWorker, PerceptionRequest
     from .hug_evidence import HugEvidenceCalculator
     from .interaction import InteractionMachine
-    from .cover import CoverConfig, apply_cover
+    from .cover import CoverConfig, CoverStabilizer
     from .operator_ui import OperatorControls, OperatorTiming, TRACKBAR, render_operator
     from .reconstruction import ReconstructionController, ReconstructionWorker, ReconstructionConfig, render_snapshot
 except ImportError:
@@ -27,7 +27,7 @@ except ImportError:
     from perception_worker import PerceptionWorker, PerceptionRequest
     from hug_evidence import HugEvidenceCalculator
     from interaction import InteractionMachine
-    from cover import CoverConfig, apply_cover
+    from cover import CoverConfig, CoverStabilizer
     from operator_ui import OperatorControls, OperatorTiming, TRACKBAR, render_operator
     from reconstruction import ReconstructionController, ReconstructionWorker, ReconstructionConfig, render_snapshot
 
@@ -541,6 +541,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
     tracker = ParticipantTracker() if tracking or hug_evidence or interaction or cover else None
     evidence_calculator = HugEvidenceCalculator() if hug_evidence or interaction or cover else None
     interaction_machine = InteractionMachine() if interaction or cover else None
+    cover_stabilizer = CoverStabilizer() if cover else None
     interaction_enabled = True
     pending_reset = False
     last_dashboard = None
@@ -594,6 +595,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
         tracker.reset()
         evidence_calculator.reset()
         interaction_machine.reset()
+        cover_stabilizer.reset()
         timing.clear_pending()
         last_dashboard = last_display_read_ns = None
         if snapshot_created:
@@ -805,7 +807,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                             dashboard = _append_interaction_panel(cv2, np, dashboard, interaction_result, tracked)
                         if cover:
                             cover_started_ns = clock_ns() if metrics is not None else 0
-                            covered = apply_cover(frame, tracked.metadata, tracked, interaction_result, cover_config)
+                            covered = cover_stabilizer.update(frame, tracked, interaction_result, cover_config)
                             if metrics is not None:
                                 metrics.sample('cover_ms', (clock_ns() - cover_started_ns) / 1e6)
                             if not operator:

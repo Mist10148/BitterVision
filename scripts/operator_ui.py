@@ -126,7 +126,10 @@ def operator_status(interaction, covered, tracking, reconstruction=None):
         return "DISABLED - Single Defense Mode off"
     if state in (InteractionState.CONFIRMED, InteractionState.RELEASING):
         prefix = "RELEASING | " if state == InteractionState.RELEASING else ""
-        if not interaction.identity_trusted:
+        if (interaction.blended_index is not None or covered.estimated) and covered.status in ("covering", "partial"):
+            detail = (reconstruction.display if reconstruction is not None and reconstruction.display
+                      else "POSSIBLE BLENDED PAIR - PARTIAL COVERAGE")
+        elif not interaction.identity_trusted:
             detail = "TRACKING UNCERTAIN - cover suppressed"
         elif reconstruction is not None and reconstruction.display:
             detail = reconstruction.display
