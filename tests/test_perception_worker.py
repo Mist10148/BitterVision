@@ -182,7 +182,7 @@ class DelayedPerception:
         source = self.active
         self.active, self.pending = self.pending, None
         result = synthetic_pose_result()
-        result.segmentation_masks = [rectangle(), rectangle(280)]
+        result.segmentation_masks = [rectangle(150, width=80), rectangle(225, width=80)]  # touching
         return PerceptionResult(source, adapt_result(source.metadata, result), 1.0, source.read_ns)
 
     def invalidate(self, **kwargs):

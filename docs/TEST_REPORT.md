@@ -924,3 +924,300 @@ startup misses, unresolved participant quality, and explicit pending review and
 submission fields. The deadline remains November 22, 6:30 PM PHT. No external
 message or Git commit was made. A team member must review/post the draft and
 record the submission timestamp/reference before the final checkbox is checked.
+
+## Two-person tracking and partner visibility — November 24, 2026
+
+**Scope:** operator/debug visibility of two tracked participants and a data-gated
+detector trial. Hug thresholds, arm/proximity cues and hold duration were not changed.
+
+### Evidence source and replay definition
+
+A private local OBS recording of an operator session, supplied by a team member,
+was reviewed on the operator PC. No footage, frame or extracted image was
+committed or sent to an external service; review frames lived only in a
+temporary scratch folder and were deleted afterwards.
+
+**Screen-crop replay** (not a camera stream): every sixth frame of the 60 fps
+recording, crop the visible original panel x=[141,621), y=[279,639), resize to
+640×480 with OpenCV's default `INTER_LINEAR`, and run the model in VIDEO mode at
+timestamp = frame/60 s through the production `adapt_result` →
+`ParticipantTracker` → `HugEvidenceCalculator` (High preset) → `InteractionMachine`.
+Debug skeletons and the desktop are never fed back into detection. Before/after
+runs use identical frames and timestamps.
+
+**Caveat:** this input sits at a detection knife-edge. Resizing the same crop with
+`INTER_AREA` instead gives 43/70 eligible-pair samples in [16,23) s rather than 0/70.
+Replay counts compare configurations; they do not predict live webcam performance.
+
+### Stage A diagnosis (Lite, baseline code)
+
+| Interval | ≥2 raw poses | Eligible pair | New IDs | Ambiguous | Finding |
+|---|---|---|---|---|---|
+| [8,16) apart → approach | 65/80 | 62/80 | 2 | 7 | IDs stable; 0.1–0.2 s dropouts recover the same ID. Operator nevertheless said SEARCHING / TRACKING UNCERTAIN. |
+| [16,23) contact | 0/70 (51 one, 19 zero) | 0/70 | 1 | 0 | Detector returns at most one pose; association cannot supply the second person. |
+| [40,50) side by side → contact | 30/100 | 19/100 | 3 | 1 | 40.4–41.8 s: second torso rejected 9× (hips at y≈419/480, hip presence 0.16–0.53). 42.2–48.8 s: one pose only. |
+
+- Confirmed ID swap (frames checked by eye): in the one-pose window, ID 2
+  (white shirt, x≈366) was assigned to the shirtless participant at 46.6–46.9,
+  47.2–47.3 and 48.0–48.8 s. In the source recording, 0:01/0:05 showed
+  color-only changes (slot colors), not ID changes.
+- Longest partner dropout: ≈7.1 s from 15.9 s; 6.7 s from 42.2 s.
+- An automatic saturation-based clothing check proved unreliable on this
+  washed-out crop and was not used as evidence; swaps were judged from position
+  and visual review.
+
+### Detector and tracker experiments (identical replay)
+
+| Configuration | [8,16) pairs | [16,23) pairs | [40,50) pairs | New IDs (3 windows) | Near-duplicate torsos | Inference p50 / p95 |
+|---|---|---|---|---|---|---|
+| Lite, confidence 0.5 (baseline) | 62/80 | 0/70 | 19/100 | 2 / 1 / 3 | 5 / 0 | ≈20–60 / 40–85 ms |
+| Lite, detection+presence 0.3 | 69/80 | 0/70 | 32/100 | 4 / 3 / 3 | 4 / 0 | ≈50 / 80–88 ms (noisy) |
+| Full float16 v1, 0.5 | 48/80 | 0/70 | 7/100 | 3 / 0 / 7 | 2 / 0 | 61–69 / 91–108 ms |
+| Lite, tracker `base_gate` 0.4 | 62/80 | 0/70 | 19/100 | 3 / 3 / 6 | — | — |
+| Lite, tracker `lost_timeout` 1.0 / 2.0 s | 62/80 | 0/70 | 19/100 | 2 / 0 / 3 | — | — |
+
+Full model: `pose_landmarker_full.task`, official float16 v1 from
+`storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/`,
+9,398,198 bytes, SHA-256 `5134A3AAD27A58B93DA0088D431F366DA362B44E3CCFBE3462B3827A839011B1`,
+stored in ignored `.models/`. Inference timings are wall-clock on a shared,
+busy laptop and vary between runs.
+
+Pre-agreed adoption criteria: [16,23) pairs ≥ 20/70 or [40,50) ≥ 30/100;
+duplicates not increased; ≥5 gained frames verified as two people; no new
+confirmed swap; inference p95 ≤ 100 ms.
+
+- **FAILED — Full:** fewer pairs in every window, more new IDs, p95 108 ms.
+- **FAILED — Lite 0.3:** gained pairs are two well-separated people (x≈290 vs ≈490),
+  but the one-pose window produced a larger swap (ID 1 on the white-shirt
+  participant for 22 samples at 43.9–45.0 s, versus 15 swapped samples at baseline)
+  and more new IDs.
+- **Rejected — tighter association gate:** fragments IDs and does not stop the swap.
+- `lost_timeout` 1–2 s: no effect on the swap (partner last seen 3.3 s earlier).
+- **Decision: no detector or tracker change was adopted.** Overlap defeats
+  detection on this footage from ≈15.8 s and ≈42.2 s onward.
+
+### Implemented change
+
+- `scripts/pose_diagnostic.py`: with tracking, skeleton and label colors follow
+  the persistent track ID (six-color palette); ambiguous/unavailable
+  observations are thin gray. Labels carry the status word and a dark outline and
+  are kept inside the frame. A seen-but-rejected torso shows
+  "ID ? unavailable / torso unconfirmed" at the shoulder midpoint. Mask panels
+  still render the current observation's own mask and add an ID color swatch.
+  Raw (no-tracking) diagnostic keeps frame-local slot colors.
+- `scripts/operator_ui.py` `operator_status`: new idle-state wording — identity
+  ambiguous / N participants tracked (no pair designated) / PAIR TRACKED - IDs a/b
+  evaluating; no hug yet / PARTNER TEMPORARILY LOST / participant seen, torso not
+  confirmed / ONE PARTICIPANT TRACKED - partner not detected. CANDIDATE,
+  CONFIRMED and RELEASING wording and the interaction machine are unchanged.
+
+### Checks
+
+| Check | Result | Evidence |
+|---|---|---|
+| `& .\.venv\Scripts\python.exe -m unittest discover -s tests -v` | PASSED | 224 tests OK (test_perception.py 22 → 27; test_operator_ui.py +2 and one expectation updated from SEARCHING to PAIR TRACKED). New checks: stable color/ID across slot reordering, weak hip presence, two→one→two with current-frame masks only, bystander ambiguity without swap or new IDs, gray uncertain skeletons with torso reason, partner-visibility statuses, and two people apart/together staying IDLE with zero qualifying time and inactive cover. |
+| `py_compile` of both changed scripts; `git diff --check` | PASSED | Exit 0 for both. |
+| After-change replay, detection/pair counts | PASSED | Identical to baseline in all windows (drawing/status changes do not alter detection or tracking). |
+| After-change replay, operator status | PASSED | [8,16): PAIR TRACKED 60/80, PARTNER TEMPORARILY LOST 4, ONE PARTICIPANT TRACKED 10, uncertain 6. [16,23): ONE PARTICIPANT TRACKED 49, uncertain (zero poses) 19, partner lost 2. [40,50): PAIR TRACKED 19, PARTNER TEMPORARILY LOST 24, ONE PARTICIPANT TRACKED 49, uncertain 7, torso not confirmed 1. No hug timing started at any point. |
+| Debug rendering on replay frames 8.0 and 40.4 s | PASSED | Visual check: ID 1 keeps its color; the rejected torso is gray with a readable two-line reason. |
+| Partner availability during contact | FAILED | [16,23) and [42.2,48.8) still have no eligible pair; the detector returns one pose. Exposed as ONE PARTICIPANT TRACKED, not fixed. |
+| Live operator/webcam trial with participants | COULD-NOT-RUN | No consented participants or operator session were available in this session. |
+
+**Readiness for the hug-recognition follow-up:** not yet. When participants stand
+apart or side by side and are fully framed, pairs are tracked and visible, but
+during contact on this footage the second person is not detected, so hug evidence
+cannot be evaluated there. The next step is a live webcam trial with full-body
+framing (hips inside the frame) at the real camera resolution to measure whether
+two poses survive contact without the screen-crop degradation.
+
+### Follow-up: masked second detection pass
+
+`SecondPassLandmarker` in `scripts/pose_diagnostic.py` (returned by
+`_make_landmarker`, so both the diagnostic and `PerceptionWorker` paths use it):
+when VIDEO-mode detection returns exactly one pose with a mask, it fills that
+person's dilated mask with gray and runs a separate IMAGE-mode Lite instance on
+the copy. One extra pose is added only when its torso lies outside the blanked
+region and more than half a mean torso length from the first torso. Tracker,
+evidence, interaction and cover code are unchanged.
+
+Same screen-crop replay, plain Lite vs second pass:
+
+| Window | Pairs (plain → second pass) | Consecutive pair samples | Longest gap without a pair |
+|---|---|---|---|
+| [8,16) apart → approach | 62/80 → 68/80 | 56 → 60 | 1.0 → 0.2 s |
+| [16,23) first hug | 0/70 → 15/70 | 0 → 10 | 7.0 → 4.7 s |
+| [40,42.2) side by side | 10/22 → 12/22 | 4 → 6 | 0.3 → 0.3 s |
+| [42.2,49) second hug | 1/68 → 30/68 | 0 → 20 | 6.7 → 1.2 s |
+
+- Near-duplicate torsos unchanged (5 and 0). Gained pairs checked by eye at
+  16.1, 44.8 and 47.3 s: the second skeleton is on the second person. Results
+  are deterministic across repeated runs.
+- Per-frame detection time, quiet laptop, two interleaved runs: plain p50 ≈ 21–25 /
+  p95 ≈ 30–37 ms; second pass p50 ≈ 31–42 / p95 ≈ 44–46 ms. Under heavy background
+  load the same comparison measured p95 ≈ 72 vs 114–120 ms, so live timing must be
+  confirmed on the operator laptop.
+- Every-other-frame variant rejected: pairs in the two hugs dropped to 7 and 15,
+  and consecutive pair samples fell to 0. Hug timing only accumulates between
+  consecutive qualifying frames, so those pairs could not time a hug.
+- Not fixed: the deepest contact (18.3–23 s) still yields one pose, and an ID
+  transfer remains in the second approach. ID 1 moves to the white-shirt
+  participant at ≈43.4 s, when detection returns one merged pose, and returns at ≈48.3 s.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Unit suite | PASSED | 228 tests OK; 4 new `SecondPassTest` cases (partner added with own mask and only the first person blanked; duplicates inside the mask or near the first torso rejected; skipped unless exactly one pose with a mask; both models released on close). |
+| Production `_make_landmarker` replay | PASSED | Pairs [8,16) 68, [16,23) 15, [40,50) 50, matching the experiment. |
+| `PoseEngine` smoke on a replay frame | PASSED | Engine with the wrapper returned an observation and mask without error. |
+| ID continuity through contact | FAILED | ID transfer at ≈43.4–48.3 s persists. |
+| Live webcam/operator trial | COULD-NOT-RUN | No consented participants or operator session available. |
+
+## Live hug and blend hold revision — November 24, 2026
+
+After user approval, the live pipeline was changed to confirm after 0.8 seconds of qualifying evidence, use contact 0.01 and raised-wrist 1.0, and temporarily use a single nearby current outline after a confirmed pair blends. The hold is capped at eight continuous seconds, and other identity loss still follows release; a merged outline remains identity-untrusted and partial. Reconstruction accepts this explicitly marked partial cover. These are provisional heuristics, not verified participant identity or complete segmentation.
+
+The existing private OBS recording was replayed locally, every sixth frame, using the same original-camera crop and High preset described above. The interaction pipeline confirmed at 17.0 s and 43.3 s. Current cover was available for 44/75 sampled frames in the first labeled hug (15.6–23.0 s), and 50/63 in the second (42.5–48.7 s). Cover appeared in 14/20 samples in the uncertain after-hug interval (23.3–25.2 s) and 10/33 samples while separating (48.8–52.0 s). It appeared in 0/99 apart and 0/59 side-by-side samples. These counts include partial masks; they do not prove both people were fully hidden. Cover flickers. No independent new negative interactions were available.
+
+An offline side-by-side video was rendered locally with current detection and cover plus Big-LaMa per eligible frame. It is not a recording of the live asynchronous cache or a live performance measurement. It reconstructed 118 sampled frames. The existing private footage and resulting video stayed local.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Full automated suite | PASSED | 241 tests in 54.703 s; an additional reconstruction-controller blend test added afterward passed separately. |
+| Existing recording replay | PASSED | Both labeled hugs confirmed; apart and side-by-side windows had no cover. |
+| Continuous, complete disappearance | FAILED | Coverage flickered, current single-person masks may omit body parts, and cover persisted into after-hug/separating intervals. |
+| Live application with participants | COULD-NOT-RUN | No participants or webcam session were available. November 25 trial steps are in `docs/PHASETASK.md`. |
+
+This is a single clip and does not establish detection accuracy for half hugs, selfies, handshakes or passersby. During a single-outline hold one person can leave undetected while the other remains covered; identity is not established. Actual reconstruction quality, real-time behavior, full-body coverage and stopping after separation require the planned live trial.
+
+### Subsequent cover stabilization — November 24, 2026
+
+The live effect now wraps the base cover in a padded bounding envelope and holds the last envelope for up to 0.6 seconds on empty detections. It reports estimated/partial coverage; other observations clear the history so the normal bystander-protected cover applies. The reconstruction controller accepts this bounded estimate. It intentionally includes background, is not a tracked silhouette and cannot ensure that moving or undetected body parts are covered.
+
+The same High-preset, every-sixth-frame replay produced cover on 61/75 first-hug samples and 55/63 second-hug samples, compared with 44/75 and 50/63 before stabilization. It covered 19/20 samples in the uncertain after-hug interval and 10/33 during separation; apart and side-by-side remained 0/99 and 0/59. These numbers measure an effect area, not complete concealment. At one visually inspected sample, 21.0 s, both visible people were hidden by the generated area; that does not establish complete coverage for all frames. The extracted inspection image was deleted.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Automated tests | PASSED | Full suite: 245 tests in 60.575 seconds; after the final ambiguous-observation history-clear fix, 76 affected tests and the expanded history-clear test passed. |
+| Local replay | PASSED | Both hugs confirmed; cover availability improved in these sampled windows. Offline Big-LaMa replay reconstructed 147 frames. |
+| Continuous, complete concealment | FAILED | The effect was not present on every sampled hug frame; masks and padded bounds can still miss body parts. |
+| Stop immediately after separation | FAILED | The effect remained present in some labeled after-hug/separating frames. |
+| Live participant demo | COULD-NOT-RUN | No participant webcam session was conducted. |
+
+### Follow-up: clothing-color identity and a multi-person detector comparison
+
+**Clothing-color identity (adopted).** `adapt_result(metadata, result, image)` now
+stores a hue/saturation histogram of each usable torso's mask pixels
+(`Observation.appearance`); `PoseEngine` and the synchronous diagnostic pass the
+source frame. `ParticipantTracker` uses it three ways, and behaves exactly as
+before when no fingerprint is available:
+
+1. A position match whose colors differ beyond `appearance_gate` (0.55) is refused.
+2. A brand-new track whose colors clearly match an *expired* ID (distance ≤ 0.5,
+   at least 0.15 better than any other known ID, last seen ≤ 6 s ago) gets that ID back.
+3. When two close people collapse into one skeleton, it keeps its ID only if its colors
+   are clearly closer to its own fingerprint; otherwise it is marked ambiguous.
+
+Fingerprints are learned only on clean frames (two or more tracked people more than
+1.2 mean torso lengths apart, no ambiguity) and are cleared on reset and scene change.
+Thresholds come from this one recording (same person 0.16–0.41, different people
+0.58–0.73) and are provisional.
+
+Same replay (second pass on), old tracker vs. color tracker. Side switches count an ID moving
+between the left (white shirt) and right (shirtless) positions; frames checked by eye.
+
+| Window | Side switches | Samples on wrong person | Pairs (back-to-back) | New IDs |
+|---|---|---|---|---|
+| [8,23) first approach | 4 → 3 | 4 → 2 | 83 (70) → 85 (73) | 4 → 5 |
+| [40,50) second approach | 4 → **0** | 38 → **0** | 50 (32) → 59 (39) | 5 → 3 |
+
+- Second approach: ID 2 stays on the white-shirt participant and ID 1 on the
+  shirtless participant through the hug (checked by eye at 45.3 s and 49.5 s);
+  merged poses at 43.4 and 46.6 s are left ambiguous instead of taking an ID.
+- First approach, 21.2–22.9 s: the detector's single skeleton is half of each
+  person (head on one, body on the other). It now receives its own new ID instead
+  of a participant's; its remaining "switches" are that blended skeleton drifting
+  across the middle of the frame, not an identity transfer.
+- Tracker time p95 ≈ 0.3 ms per frame; the histogram itself is a small masked region.
+- Not covered: similar clothing (designed to fall back to ambiguous; unit-tested
+  only), changing light, and live camera colors.
+
+**Keypoint R-CNN (torchvision, BSD licence; not adopted).** Weights
+`keypointrcnn_resnet50_fpn_coco-fc266e95.pth` (226 MB) were downloaded to the user's
+torch cache, outside the repository. Same frames, RTX 4050, persons with score > 0.8
+and confident torso keypoints:
+
+| Window | MediaPipe Lite + second pass | Keypoint R-CNN |
+|---|---|---|
+| [8,16) apart | 71/80 two poses | **80/80** |
+| [16,23) first hug | 16/70 | **30/70** |
+| [40,42.2) side by side | 22/22 | 22/22 |
+| [42.2,49) second hug | **40/68** | 23/68 |
+| Inference p50 / p95 | ≈30–45 / 44–60 ms (CPU) | ≈97 / 112 ms (GPU) |
+
+R-CNN was better apart and in the first hug, worse in the second hug, about
+2–3× slower, and provides no segmentation masks for the cover. It was not adopted.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Unit suite | PASSED | 234 tests OK; 6 new `AppearanceTrackerTest` cases (fingerprint requires image, mask and torso; wrong clothes never take an ID; returning person regains the ID while a stranger gets a new one; two-tone merged skeleton is ambiguous while clear colors keep the ID; identical clothes fall back to ambiguous; reset and scene change forget fingerprints). |
+| Production replay of the color tracker | PASSED | Second approach 0 side switches / 0 wrong-person samples. |
+| Deepest contact (≈18.3–23 s) | FAILED | Still one blended skeleton; no detector tested separates it reliably. |
+| Live webcam/operator trial | COULD-NOT-RUN | No consented participants or operator session available. |
+
+### Follow-up: hug rule that matches what a hug looks like on camera
+
+**Why the old rule never confirmed.** On the full 57 s replay (High preset, production
+detector and tracker) no frame passed. During both hugs the arm distance was 0.6–0.9
+against a 0.60 limit, because arms wrapped behind a partner's back sit far from the
+partner's torso center. Movement needed 0.5 s of unbroken same-pair history, which
+hugs almost never provide, so it stayed unavailable. A single missing identity or failed
+frame reset the candidate.
+
+**What separates hugs from look-alikes.** Eye-labeled intervals (apart 5.4–15.2 s,
+side by side 36.4–42.2 s, separating 48.8–52 s; hugs 15.6–23 s and 42.5–48.7 s) gave
+these medians: proximity 1.1–1.5 (hugs) vs 1.3–1.7 (others) and arm distance 0.7–0.8 vs 0.9–1.1, both
+overlapping. Body-outline contact was 0.05–0.06 in hugs and 0.00 for all non-hug intervals.
+Hanging wrists sat about 1.1 torso lengths below the shoulders when standing side by side,
+versus about 0.4–0.6 during hugs.
+
+**Changes** (`scripts/hug_evidence.py`, `scripts/interaction.py`, `scripts/perception.py`):
+
+1. New required **contact** cue: outlines must touch (≥ 0.02 of the smaller outline).
+2. The **arm** cue also passes when a wrist is raised (≤ 0.8 torso lengths below its shoulders).
+3. **Movement** may veto (moving apart) but unavailable movement no longer blocks.
+4. **Timing:** each observed passing frame adds its own frame interval; missing frames add
+   nothing. Missing identity, unavailable cues and momentary arm/contact misses pause the
+   candidate for up to 1.0 s instead of resetting it. Only separation (failed proximity) resets.
+5. Defaults: confirmation 1.5 → 1.2 s, pause tolerance 0.2 → 1.0 s, release 0.5 → 1.5 s.
+6. Tracker identity during contact: the color check is now relative (refuse only when colors
+   clearly match *another* known person). Re-identification may also reclaim an ID that is
+   alive but unmatched this frame, because the partner's skeleton jumps between detector
+   passes while bodies press together.
+
+**Grid check before choosing values** (simulation over contact 0.01–0.03, raised wrist 0.7–0.8,
+pause 0.6–1.0 s, confirmation 1.0–1.5 s): none of the 24 settings confirmed a hug in any
+non-hug interval. The chosen middle setting caught both hugs.
+
+**Production replay, whole recording, High preset (the recording's preset):**
+
+| Event | Result |
+|---|---|
+| Hug 1 (≈15.6–23 s) | Confirmed at **18.1 s** |
+| Hug 2 (≈42.5–48.7 s) | Confirmed at **47.2 s**; released at 49.8 s after separating |
+| Non-hug candidates (apart, side by side, after hug, separating) | Peak observed time 0.0–0.4 s; **0 false confirmations** |
+| Identity side switches | 0 in both approaches (first approach was 3 before this change) |
+| Standard preset | Hug 2 confirmed (47.2 s); hug 1 not (its proximity sits between the presets) |
+
+Limitations:
+- Hug 1 is released at 19.8 s while still hugging: the bodies blend into one skeleton for ≈5 s,
+  longer than the 1.5 s release delay. During blends the identity is untrusted, so the cover is suppressed.
+- One recording, two hugs, a few negative types. Handshakes, side hugs with an arm over the shoulder,
+  selfies with touching shoulders, and people walking past each other were not recorded. A raised
+  hand plus touching bodies could plausibly produce false positives there.
+- The confirmation time and contact thresholds are tuned on this clip and need validation on new recordings.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Unit suite | PASSED | 238 tests OK. New or changed: contact pass/fail/unavailable; raised-arm pass vs hanging-arm fail; per-frame credit; momentary miss pauses while separation resets; missing identity pauses then resets after the tolerance; a 1.0 s blend is held but 1.1 s is not; real-pipeline confirmation at 1.3 s with no warm-up. Mechanism tests pin the original timings explicitly. Fixtures now give synthetic people touching outlines. |
+| Whole-recording replay (High) | PASSED | Both hugs confirmed, 0 false confirmations. |
+| Hold through the deepest blend | FAILED | Hug 1 released at 19.8 s during a ≈5 s blend. |
+| Live webcam/operator trial | COULD-NOT-RUN | No consented participants or operator session available. |

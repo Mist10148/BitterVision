@@ -8,8 +8,8 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from scripts.cover import CoverConfig, _clean, apply_cover
-from scripts.interaction import InteractionMachine, InteractionResult, InteractionState
+from scripts.cover import CoverConfig, CoverStabilizer, _clean, apply_cover
+from scripts.interaction import InteractionConfig, InteractionMachine, InteractionResult, InteractionState
 from scripts.pose_diagnostic import _prepend_cover_panel, main, run_diagnostic
 from tests.test_hug_evidence import observation, tracked
 from tests.test_interaction import evidence_for, synthetic_pose_result
@@ -101,6 +101,50 @@ class CoverTest(unittest.TestCase):
             self.assertEqual(result.status, "unavailable")
             self.assertFalse(result.alpha.any())
 
+    def test_explicit_blend_hold_covers_only_current_single_outline(self):
+        merged = replace(observation(None, 250, status="ambiguous"), mask=rectangle(230))
+        tracking = tracked(observations=[merged])
+        interaction = replace(confirmed(tracking, trusted=False), blended_index=merged.result_index)
+        result = self.render(tracking, interaction)
+        self.assertEqual(result.status, "partial")
+        self.assertTrue(result.target_mask[120, 240])
+        self.assertFalse(result.target_mask[120, 400])
+        extra = tracked(observations=[merged, self.people[1]])
+        self.assertEqual(self.render(extra, replace(interaction, metadata=extra.metadata)).status, "unavailable")
+
+    def test_stabilizer_holds_empty_frames_briefly_and_clears_on_expiry(self):
+        stabilizer = CoverStabilizer(hold_seconds=0.6)
+        first = stabilizer.update(self.frame, self.tracking, confirmed(self.tracking))
+        self.assertTrue(first.estimated)
+        self.assertTrue(first.target_mask[120, 200])  # space between both silhouettes
+        empty = tracked(2, 0.4, [])
+        held = stabilizer.update(self.frame, empty, confirmed(empty, InteractionState.RELEASING, False))
+        self.assertTrue(held.estimated)
+        np.testing.assert_array_equal(held.target_mask, first.target_mask)
+        empty = tracked(3, 0.7, [])
+        expired = stabilizer.update(self.frame, empty, confirmed(empty, InteractionState.RELEASING, False))
+        self.assertEqual(expired.status, "unavailable")
+        self.assertFalse(expired.target_mask.any())
+
+    def test_stabilizer_does_not_hold_or_expand_through_bystander_or_reset(self):
+        stabilizer = CoverStabilizer()
+        stabilizer.update(self.frame, self.tracking, confirmed(self.tracking))
+        third = replace(observation(3, 450), mask=rectangle(450))
+        tracking = tracked(2, 0.1, self.people + [third])
+        covered = stabilizer.update(self.frame, tracking, confirmed(tracking))
+        self.assertFalse(covered.estimated)
+        self.assertFalse(covered.alpha[third.mask > 0].any())
+        empty = tracked(3, 0.2, [])
+        self.assertFalse(stabilizer.update(self.frame, empty, confirmed(empty, trusted=False)).estimated)
+        stabilizer.update(self.frame, self.tracking, confirmed(self.tracking))
+        stabilizer.reset()
+        self.assertFalse(stabilizer.update(self.frame, empty, confirmed(empty, trusted=False)).estimated)
+        stabilizer.update(self.frame, self.tracking, confirmed(self.tracking))
+        uncertain = tracked(4, 0.1, [replace(self.people[0], track_id=None, status="ambiguous"),
+                                     replace(self.people[1], track_id=None, status="ambiguous")])
+        stabilizer.update(self.frame, uncertain, confirmed(uncertain, trusted=False))
+        self.assertFalse(stabilizer.update(self.frame, empty, confirmed(empty, trusted=False)).estimated)
+
     def test_only_confirmed_and_trusted_releasing_render(self):
         for state in InteractionState:
             result = self.render(interaction=confirmed(self.tracking, state))
@@ -171,7 +215,9 @@ class CoverTest(unittest.TestCase):
 
     def test_machine_reset_mode_off_and_release_expiry_clear_cover(self):
         for action in ("reset", "off", "release"):
-            machine = InteractionMachine()
+            # Original timings keep the 0.5 s release expiry this test checks.
+            machine = InteractionMachine(InteractionConfig(confirmation_duration=1.5, unavailable_tolerance=0.2,
+                                                           release_delay=0.5))
             for index in range(16):
                 tracking = replace(self.tracking, metadata=replace(self.tracking.metadata,
                                    frame_id=index + 1, timestamp=index / 10))
@@ -212,7 +258,8 @@ class DiagnosticTest(unittest.TestCase):
         with ExitStack() as stack:
             model, capture = Mock(), Mock()
             result = synthetic_pose_result()
-            result.segmentation_masks = [rectangle(), rectangle(280)]
+            # Touching silhouettes: contact is required hug evidence.
+            result.segmentation_masks = [rectangle(150, width=80), rectangle(225, width=80)]
             model.detect_for_video.return_value = result
             capture.read.return_value = (True, np.full((480, 640, 3), 123, np.uint8))
             for name, value in (("_sha256", "checksum"), ("_make_landmarker", model), ("_open_camera", capture)):
@@ -222,7 +269,7 @@ class DiagnosticTest(unittest.TestCase):
                 stack.enter_context(patch.object(cv2, name))
             stack.enter_context(patch.object(cv2, "waitKey", side_effect=[-1] * 23 + [ord("r"), ord("d"), ord("s"), ord("q")]))
             stack.enter_context(patch.object(cv2, "getWindowProperty", return_value=1))
-            cover = stack.enter_context(patch("scripts.pose_diagnostic.apply_cover", wraps=apply_cover))
+            cover = stack.enter_context(patch("scripts.cover.apply_cover", wraps=apply_cover))
             panel = stack.enter_context(patch("scripts.pose_diagnostic._prepend_cover_panel", wraps=_prepend_cover_panel))
             save = stack.enter_context(patch("scripts.pose_diagnostic._save_still"))
             stack.enter_context(patch("sys.stdout", new_callable=io.StringIO))
@@ -233,7 +280,7 @@ class DiagnosticTest(unittest.TestCase):
             interactions = [call.args[3] for call in cover.call_args_list]
             covers = [call.args[4] for call in panel.call_args_list]
             event_index = next(i for i, interaction in enumerate(interactions) if interaction.confirmation_event)
-            self.assertEqual(covers[event_index].status, "covering")
+            self.assertEqual(covers[event_index].status, "partial")
             self.assertEqual(covers[event_index].metadata, interactions[event_index].confirmation_event.metadata)
             self.assertTrue(all(c.status == "inactive" for c in covers[:event_index]))
             self.assertEqual(covers[24].status, "inactive")

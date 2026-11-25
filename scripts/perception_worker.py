@@ -66,7 +66,7 @@ class PoseEngine:
         started = time.perf_counter_ns()
         result = self.model.detect_for_video(image, timestamp_ms)
         elapsed_ms = (time.perf_counter_ns() - started) / 1e6
-        return adapt_result(request.metadata, result), elapsed_ms, time.perf_counter_ns()
+        return adapt_result(request.metadata, result, request.frame), elapsed_ms, time.perf_counter_ns()
 
     def close(self):
         self.model.close()

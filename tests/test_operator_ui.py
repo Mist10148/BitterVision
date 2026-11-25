@@ -10,12 +10,13 @@ import numpy as np
 
 from scripts.cover import apply_cover
 from scripts.hug_evidence import HugEvidenceConfig, HugEvidenceCalculator
-from scripts.interaction import InteractionState
+from scripts.interaction import InteractionMachine, InteractionState
+from scripts.perception import LostTrack
 from scripts.operator_ui import (PRESETS, TRACKBAR, OperatorControls, OperatorTiming,
                                  operator_status, render_operator)
 from scripts.pose_diagnostic import main, run_diagnostic
 from tests.test_cover import confirmed, rectangle
-from tests.test_hug_evidence import observation, tracked
+from tests.test_hug_evidence import body_mask, observation, tracked
 from tests.test_interaction import synthetic_pose_result
 
 
@@ -56,7 +57,9 @@ class ControlsTest(unittest.TestCase):
             config = preset.evidence_config()
             # Center separation and the contributing wrist are exactly at the cutoffs.
             second_x = 200 + preset.proximity * 100
-            first = observation(arms={15: (second_x - preset.arm_distance * 100, 220, 1, 1)})
+            # A wide outline keeps the bodies touching, so only the preset distances are under test.
+            first = observation(arms={15: (second_x - preset.arm_distance * 100, 220, 1, 1)},
+                                mask=body_mask(200, half_width=180))
             second = observation(2, second_x, arms={})
             calculator = HugEvidenceCalculator(config)
             calculator.update(tracked(1, 0, [first, second]))
@@ -172,7 +175,7 @@ class RenderTest(unittest.TestCase):
 
     def test_status_variants_and_stale_metadata(self):
         frame, tracking, interaction, cover = scene()
-        for state, expected in ((InteractionState.DISABLED, "DISABLED"), (InteractionState.IDLE, "SEARCHING"),
+        for state, expected in ((InteractionState.DISABLED, "DISABLED"), (InteractionState.IDLE, "PAIR TRACKED - IDs 1/2"),
                                 (InteractionState.CANDIDATE, "CANDIDATE"), (InteractionState.RELEASING, "RELEASING")):
             self.assertIn(expected, operator_status(replace(interaction, state=state), cover, tracking))
         self.assertIn("TRACKING UNCERTAIN", operator_status(replace(interaction, identity_trusted=False), cover, tracking))
@@ -182,6 +185,43 @@ class RenderTest(unittest.TestCase):
         self.assertIn("TRACKING UNCERTAIN", operator_status(replace(interaction, state=InteractionState.IDLE), cover, uncertain))
         with self.assertRaises(ValueError):
             render_operator(frame, tracked(2, .1), interaction, cover, OperatorControls(), OperatorTiming())
+
+    def test_partner_visibility_states_never_designate_or_time_a_pair(self):
+        frame, tracking, interaction, cover = scene()
+        idle = replace(interaction, state=InteractionState.IDLE)
+        first, second = tracking.observations
+        third = observation(3, 500)
+        crowd = replace(tracking, observations=(first, second, third))
+        self.assertIn("3 PARTICIPANTS TRACKED - no partner pair designated", operator_status(idle, cover, crowd))
+        bystander = replace(tracking, observations=(first, second, replace(third, track_id=None, status="ambiguous")))
+        self.assertIn("no pair designated", operator_status(idle, cover, bystander))
+        lost = replace(tracking, observations=(first,), lost_tracks=(LostTrack(2, 0.7, 0.3),))
+        self.assertEqual(operator_status(idle, cover, lost),
+                         "PARTNER TEMPORARILY LOST - ID 2 unseen 0.3s; tracking ID 1")
+        unconfirmed = replace(tracking, observations=(first, replace(second, track_id=None, status="unavailable")))
+        self.assertIn("TORSO NOT CONFIRMED", operator_status(
+            idle, cover, replace(unconfirmed, observations=unconfirmed.observations[1:])))
+        self.assertIn("another person seen, torso unconfirmed", operator_status(
+            idle, cover, replace(unconfirmed, lost_tracks=lost.lost_tracks)))
+        self.assertIn("ONE PARTICIPANT TRACKED (ID 1) - partner not detected",
+                      operator_status(idle, cover, replace(tracking, observations=(first,))))
+        self.assertIn("SEARCHING", operator_status(idle, cover, replace(tracking, observations=())))
+
+    def test_two_people_standing_apart_or_together_are_evaluated_without_timing(self):
+        for name, second_x in (("apart", 500), ("together", 300)):
+            with self.subTest(name):
+                calculator, machine = HugEvidenceCalculator(PRESETS[2].evidence_config()), InteractionMachine()
+                frame = np.full((480, 640, 3), 123, dtype=np.uint8)
+                for index in range(25):
+                    # Arms hang down: no wrist/forearm reaches the partner's torso.
+                    people = [observation(arms={15: (200, 320, 1, 1)}), observation(2, second_x, arms={})]
+                    tracking = tracked(index + 1, index / 10, people)
+                    result = machine.update(tracking, calculator.update(tracking), enabled=True)
+                    cover = apply_cover(frame, tracking.metadata, tracking, result)
+                    self.assertEqual(result.state, InteractionState.IDLE)
+                    self.assertEqual(result.qualifying_duration, 0)
+                    self.assertEqual(cover.status, "inactive")
+                    self.assertEqual(operator_status(result, cover, tracking), "PAIR TRACKED - IDs 1/2 evaluating; no hug yet")
 
     def test_small_and_large_resolution_keep_text_readable(self):
         for width, height in ((80, 60), (320, 240), (1920, 1080)):
@@ -206,7 +246,8 @@ class IntegrationTest(unittest.TestCase):
             def result(_image, _time):
                 value = synthetic_pose_result()
                 frame_number[0] += 1
-                value.segmentation_masks = [rectangle(80 + frame_number[0] % 20), rectangle(280)]
+                # Moving but touching silhouettes: contact is required hug evidence.
+                value.segmentation_masks = [rectangle(150 + frame_number[0] % 20, width=80), rectangle(240, width=80)]
                 return value
             model.detect_for_video.side_effect = result
             capture.read.return_value = (True, np.full((480, 640, 3), 123, np.uint8))
@@ -311,7 +352,9 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(rows[24][1].state, InteractionState.IDLE)
         self.assertEqual(rows[25][1].state, InteractionState.DISABLED)
-        self.assertEqual(rows[26][1].state, InteractionState.IDLE)
+        # Re-enabled mode starts a fresh candidate with zero time; nothing carries over.
+        self.assertEqual(rows[26][1].state, InteractionState.CANDIDATE)
+        self.assertEqual(rows[26][1].qualifying_duration, 0)
         self.assertEqual((saves, reports), (0, 1))
         self.assertEqual(self.run_mocked([ord("s"), ord("q")], save_stills=True)[5], 1)
 

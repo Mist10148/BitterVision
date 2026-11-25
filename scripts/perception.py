@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 import math
 from typing import Literal
 
+import cv2
 import numpy as np
 
 
@@ -51,6 +52,7 @@ class Observation:
     reasons: tuple[str, ...] = ()
     track_id: int | None = None
     status: Literal["new", "matched", "ambiguous", "unavailable"] = "unavailable"
+    appearance: np.ndarray | None = None  # clothing-color histogram inside the torso mask
 
 
 @dataclass(frozen=True)
@@ -107,10 +109,40 @@ def _torso(points):
     return (shoulder[0] / 2 + hip[0] / 2, shoulder[1] / 2 + hip[1] / 2), length
 
 
-def adapt_result(metadata: FrameMetadata, result) -> PerceptionFrame:
-    """Own masks and validate each slot without letting invalid poses shift indices."""
+def _appearance(hsv, points, mask):
+    """Hue/saturation histogram of mask pixels in the shoulder-hip box, or None if too small."""
+    xs = [points[i].x for i in (11, 12, 23, 24)]
+    ys = [points[i].y for i in (11, 12, 23, 24)]
+    height, width = mask.shape
+    x0, x1 = max(0, int(min(xs))), min(width, int(max(xs)) + 1)
+    y0, y1 = max(0, int(min(ys))), min(height, int(max(ys)) + 1)
+    if x1 - x0 < 4 or y1 - y0 < 4:
+        return None
+    region = (mask[y0:y1, x0:x1] > 0.5).astype(np.uint8)
+    if region.sum() < 150:
+        return None
+    histogram = cv2.calcHist([np.ascontiguousarray(hsv[y0:y1, x0:x1])], [0, 1], region,
+                             [16, 8], [0, 180, 0, 256])
+    histogram = cv2.normalize(histogram, histogram).flatten()
+    histogram.setflags(write=False)
+    return histogram
+
+
+def appearance_distance(first, second):
+    """Bhattacharyya distance: 0 identical, 1 disjoint colors."""
+    return float(cv2.compareHist(first, second, cv2.HISTCMP_BHATTACHARYYA))
+
+
+def adapt_result(metadata: FrameMetadata, result, image=None) -> PerceptionFrame:
+    """Own masks and validate each slot without letting invalid poses shift indices.
+
+    `image` is the source-sized BGR frame; when given, each usable torso gets a color fingerprint.
+    """
     poses = list(getattr(result, "pose_landmarks", None) or [])
     masks = list(getattr(result, "segmentation_masks", None) or [])
+    hsv = None
+    if image is not None and image.shape[:2] == (metadata.height, metadata.width):
+        hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
     observations = []
     for index, pose in enumerate(poses):
         reasons = []
@@ -136,7 +168,11 @@ def adapt_result(metadata: FrameMetadata, result) -> PerceptionFrame:
                 mask.setflags(write=False)
             except (AttributeError, TypeError, ValueError, OverflowError) as exc:
                 reasons.append(f"mask: {exc}")
-        observations.append(Observation(index, points, mask, center, length, tuple(reasons)))
+        appearance = None
+        if hsv is not None and mask is not None and center is not None:
+            appearance = _appearance(hsv, points, mask)
+        observations.append(Observation(index, points, mask, center, length, tuple(reasons),
+                                        appearance=appearance))
     return PerceptionFrame(metadata, tuple(observations))
 
 
@@ -151,12 +187,23 @@ class TrackerConfig:
     gate_growth: float = 2.0
     scale_weight: float = 0.5
     match_margin: float = 0.25
+    # Clothing-color identity; provisional values from one screen-crop recording (same person
+    # 0.16-0.41, different people 0.58-0.73 Bhattacharyya distance).
+    appearance_weight: float = 1.0
+    reid_distance: float = 0.5
+    reid_margin: float = 0.15
+    reid_window: float = 6.0
+    appearance_rate: float = 0.3
+    clean_separation: float = 1.2
+    merge_radius: float = 1.5
 
     def __post_init__(self):
         if any(not math.isfinite(value) or value <= 0 for value in vars(self).values()):
             raise ValueError("Tracker parameters must be finite and positive")
         if not self.min_scale_ratio <= 1 <= self.max_scale_ratio:
             raise ValueError("Scale ratio interval must include one")
+        if self.appearance_rate > 1:
+            raise ValueError("Appearance update rate must be at most one")
 
 
 @dataclass(frozen=True)
@@ -174,10 +221,14 @@ class ParticipantTracker:
         self._tracks: dict[int, _Track] = {}
         self._next_id = 1
         self._previous: FrameMetadata | None = None
+        self._appearance: dict[int, np.ndarray] = {}  # learned only on clean, well-separated frames
+        self._last_seen: dict[int, float] = {}
 
     def reset(self):
         """Clear the scene and ordering baseline, without reusing allocated IDs."""
         self._tracks.clear()
+        self._appearance.clear()
+        self._last_seen.clear()
         self._previous = None
 
     def _cost(self, track, observation, timestamp):
@@ -190,7 +241,92 @@ class ParticipantTracker:
         distance = math.dist(predicted, observation.torso_center) / (track.length / 2 + observation.torso_length / 2)
         if distance > config.base_gate + config.gate_growth * dt:
             return None
-        return distance + config.scale_weight * abs(math.log(ratio))
+        cost = distance + config.scale_weight * abs(math.log(ratio))
+        known = self._appearance.get(track.track_id)
+        if known is not None and observation.appearance is not None:
+            difference = appearance_distance(known, observation.appearance)
+            others = [appearance_distance(other, observation.appearance)
+                      for key, other in self._appearance.items() if key != track.track_id]
+            # Relative test: colors drift while bodies press together, so refuse only when the
+            # observation clearly looks like another known person (right place, wrong clothes).
+            if others and min(others) + config.reid_margin < difference:
+                return None
+            cost += config.appearance_weight * difference
+        return cost
+
+    def _reidentify(self, output, seen, timestamp):
+        """Give a brand-new track an earlier ID back, only on a clear clothing-color match.
+
+        The earlier ID may be expired, or alive but unmatched this frame (its skeleton jumped too far
+        for position matching, as happens while two bodies press together); one-to-one still holds.
+        """
+        config = self.config
+        for slot, observation in enumerate(output):
+            if observation.status != "new" or observation.appearance is None:
+                continue
+            distances = sorted((appearance_distance(known, observation.appearance), key)
+                               for key, known in self._appearance.items() if key != observation.track_id)
+            if not distances:
+                continue
+            best, key = distances[0]
+            unclaimed = key not in seen
+            recent = timestamp - self._last_seen.get(key, -math.inf) <= config.reid_window
+            clear = len(distances) == 1 or distances[1][0] - best >= config.reid_margin
+            if not (unclaimed and recent and clear and best <= config.reid_distance):
+                continue
+            new = observation.track_id
+            self._tracks[key] = replace(self._tracks.pop(new), track_id=key)
+            seen.discard(new)
+            seen.add(key)
+            output[slot] = replace(observation, track_id=key, status="matched")
+
+    def _freeze_merge(self, output, seen, live_before):
+        """One skeleton left right after two people were close: keep its ID only if colors say who it is."""
+        config = self.config
+        tracked = [o for o in output if o.track_id is not None]
+        if len(tracked) != 1 or tracked[0].appearance is None:
+            return
+        observation = tracked[0]
+        for key, other in live_before.items():
+            if key in seen:
+                continue
+            scale = (observation.torso_length + other.length) / 2
+            if math.dist(observation.torso_center, other.center) >= config.merge_radius * scale:
+                continue
+            own, theirs = self._appearance.get(observation.track_id), self._appearance.get(key)
+            if own is not None and theirs is not None and (
+                    appearance_distance(observation.appearance, own) + config.reid_margin
+                    <= appearance_distance(observation.appearance, theirs)):
+                return
+            identity = observation.track_id
+            if identity in live_before:
+                self._tracks[identity] = live_before[identity]
+            else:
+                self._tracks.pop(identity, None)
+            seen.discard(identity)
+            output[output.index(observation)] = replace(observation, track_id=None, status="ambiguous")
+            return
+
+    def _learn_appearance(self, output, timestamp):
+        config = self.config
+        tracked = [o for o in output if o.track_id is not None]
+        for observation in tracked:
+            self._last_seen[observation.track_id] = timestamp
+        clean = len(tracked) >= 2 and not any(o.status == "ambiguous" for o in output) and all(
+            math.dist(a.torso_center, b.torso_center) > config.clean_separation * (a.torso_length + b.torso_length) / 2
+            for index, a in enumerate(tracked) for b in tracked[index + 1:])
+        if clean:
+            for observation in tracked:
+                if observation.appearance is None:
+                    continue
+                old = self._appearance.get(observation.track_id)
+                rate = config.appearance_rate
+                self._appearance[observation.track_id] = (
+                    observation.appearance.copy() if old is None else (1 - rate) * old + rate * observation.appearance)
+        stale = [key for key, seen_at in self._last_seen.items() if timestamp - seen_at > config.reid_window]
+        for key in stale:
+            self._last_seen.pop(key)
+            self._appearance.pop(key, None)
 
     def update(self, frame: PerceptionFrame) -> TrackingResult:
         metadata = frame.metadata
@@ -201,8 +337,11 @@ class ParticipantTracker:
             previous.scene_generation, previous.width, previous.height, previous.transform
         ):
             self._tracks.clear()
+            self._appearance.clear()
+            self._last_seen.clear()
         self._tracks = {key: track for key, track in self._tracks.items()
                         if metadata.timestamp - track.last_seen <= self.config.lost_timeout}
+        live_before = dict(self._tracks)
         costs = {}
         for index, observation in enumerate(frame.observations):
             if observation.torso_center is None or observation.torso_length is None:
@@ -252,6 +391,9 @@ class ParticipantTracker:
             self._tracks[key] = _Track(key, observation.torso_center, observation.torso_length, metadata.timestamp, velocity)
             seen.add(key)
             output.append(replace(observation, track_id=key, status=status))
+        self._reidentify(output, seen, metadata.timestamp)
+        self._freeze_merge(output, seen, live_before)
+        self._learn_appearance(output, metadata.timestamp)
         self._previous = metadata
         lost = tuple(LostTrack(key, track.last_seen, metadata.timestamp - track.last_seen)
                      for key, track in self._tracks.items() if key not in seen)

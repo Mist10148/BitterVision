@@ -15,7 +15,15 @@ from scripts.perception import (
 from scripts.pose_diagnostic import _append_evidence_panel, run_diagnostic, main
 
 
-def observation(identity=1, x=200, y=220, length=100, status="matched", arms=None):
+def body_mask(x, y=220, length=100, half_width=70):
+    """Box silhouette; people 100 px apart touch, people 300 px apart do not."""
+    mask = np.zeros((480, 640), dtype=np.float32)
+    mask[max(0, int(y - length)):int(y + 1.3 * length), max(0, int(x - half_width)):int(x + half_width)] = 1
+    mask.setflags(write=False)
+    return mask
+
+
+def observation(identity=1, x=200, y=220, length=100, status="matched", arms=None, mask="body"):
     points = [Landmark(x, y, 0, 0, None) for _ in range(33)]
     for index in (11, 12):
         points[index] = Landmark(x, y - length / 2, 0, 1, 1)
@@ -25,7 +33,8 @@ def observation(identity=1, x=200, y=220, length=100, status="matched", arms=Non
     for index, values in arms.items():
         px, py, visibility, presence = values
         points[index] = Landmark(px, py, 0, visibility, presence)
-    return Observation(identity - 1 if identity is not None else 0, tuple(points), None,
+    mask = body_mask(x, y, length) if isinstance(mask, str) else mask
+    return Observation(identity - 1 if identity is not None else 0, tuple(points), mask,
                        (x, y), length, track_id=identity, status=status)
 
 
@@ -38,8 +47,8 @@ def tracked(sequence=1, timestamp=0.0, observations=None, **metadata):
 
 
 class GeometryTest(unittest.TestCase):
-    def evaluate(self, *observations):
-        return HugEvidenceCalculator().update(tracked(observations=observations)).pairs[0]
+    def evaluate(self, *observations, config=None):
+        return HugEvidenceCalculator(config).update(tracked(observations=observations)).pairs[0]
 
     def test_non_square_adapter_geometry_is_not_converted_twice(self):
         poses = []
@@ -62,9 +71,29 @@ class GeometryTest(unittest.TestCase):
         self.assertEqual(result.proximity.status, "pass")
         self.assertEqual(result.arm.status, "pass")
         self.assertEqual(result.arm_features, ("ID 1 left wrist -> ID 2 torso",))
-        beyond = self.evaluate(first, replace(second, torso_center=(350.01, 220)))
+        # Disable the raised-arm alternative to check the reach boundary alone.
+        beyond = self.evaluate(first, replace(second, torso_center=(350.01, 220)),
+                               config=HugEvidenceConfig(raised_wrist=1e-6))
         self.assertEqual(beyond.proximity.status, "fail")
         self.assertEqual(beyond.arm.status, "fail")
+
+    def test_contact_requires_touching_outlines_and_masks(self):
+        touching = self.evaluate(observation(), observation(2, 300))
+        self.assertEqual(touching.contact.status, "pass")
+        self.assertEqual(touching.status, "pass")  # movement history not needed
+        apart = self.evaluate(observation(), observation(2, 300, mask=body_mask(500)))
+        self.assertEqual(apart.contact.status, "fail")
+        self.assertEqual(apart.status, "fail")
+        missing = self.evaluate(observation(), observation(2, 300, mask=None))
+        self.assertEqual(missing.contact.status, "unavailable")
+        self.assertEqual(missing.status, "unavailable")
+
+    def test_arms_wrapped_behind_partner_pass_when_raised_but_not_when_hanging(self):
+        wrapped = self.evaluate(observation(arms={15: (420, 200, 1, 1)}), observation(2, 300, arms={}))
+        self.assertEqual(wrapped.arm.status, "pass")
+        self.assertIn("raised", wrapped.arm.reason)
+        hanging = self.evaluate(observation(arms={15: (420, 400, 1, 1)}), observation(2, 300, arms={}))
+        self.assertEqual(hanging.arm.status, "fail")
 
     def test_each_arm_and_both_directions_can_supply_evidence(self):
         for identity in (1, 2):
@@ -105,8 +134,9 @@ class GeometryTest(unittest.TestCase):
         self.assertTrue(all("wrist" in feature for feature in result.arm_features))
 
     def test_close_people_with_distant_arms_fail_even_without_movement_history(self):
-        result = self.evaluate(observation(arms={15: (10, 10, 1, 1)}),
-                               observation(2, 300, arms={15: (600, 10, 1, 1)}))
+        # Hanging, far-away hands: neither reaching the partner nor raised as in an embrace.
+        result = self.evaluate(observation(arms={15: (10, 450, 1, 1)}),
+                               observation(2, 300, arms={15: (600, 450, 1, 1)}))
         self.assertEqual(result.proximity.status, "pass")
         self.assertEqual(result.arm.status, "fail")
         self.assertEqual(result.movement.status, "unavailable")

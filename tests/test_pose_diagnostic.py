@@ -6,13 +6,80 @@ import unittest
 import cv2
 import numpy as np
 
+from unittest.mock import Mock
+
 from scripts.pose_diagnostic import (
+    SecondPassLandmarker,
     _bgr_to_rgb,
     _build_dashboard,
     _fit_dashboard,
     _Interval,
     _timestamp_ms,
 )
+from tests.test_perception import pose
+
+
+class FakeImage:
+    def __init__(self, data):
+        self.data = data
+
+    def numpy_view(self):
+        return self.data
+
+
+FAKE_MP = types.SimpleNamespace(Image=lambda image_format, data: FakeImage(data),
+                                ImageFormat=types.SimpleNamespace(SRGB="rgb"))
+
+
+def person_mask(left, right):
+    mask = np.zeros((480, 640), dtype=np.float32)
+    mask[100:400, left:right] = 1.0
+    return mask
+
+
+class SecondPassTest(unittest.TestCase):
+    def run_pass(self, first_poses, first_masks, extra_poses, extra_masks):
+        video, image = Mock(), Mock()
+        video.detect_for_video.return_value = types.SimpleNamespace(
+            pose_landmarks=first_poses, segmentation_masks=first_masks)
+        image.detect.return_value = types.SimpleNamespace(
+            pose_landmarks=extra_poses, segmentation_masks=extra_masks)
+        frame = FakeImage(np.full((480, 640, 3), 30, dtype=np.uint8))
+        result = SecondPassLandmarker(FAKE_MP, video, image).detect_for_video(frame, 7)
+        video.detect_for_video.assert_called_once_with(frame, 7)
+        return result, image
+
+    def test_partner_hidden_by_first_person_is_added_with_its_own_mask(self):
+        partner_mask = person_mask(400, 500)
+        result, image = self.run_pass([pose(200)], [person_mask(150, 250)], [pose(450)], [partner_mask])
+        self.assertEqual(len(result.pose_landmarks), 2)
+        self.assertIs(result.segmentation_masks[1], partner_mask)
+        doctored = image.detect.call_args.args[0].data
+        self.assertEqual(doctored[200, 200].tolist(), [127, 127, 127])  # first person blanked
+        self.assertEqual(doctored[200, 450].tolist(), [30, 30, 30])  # rest of the frame unchanged
+
+    def test_duplicates_of_the_first_person_are_rejected(self):
+        # Narrow first mask: the second candidate is outside it but only 45 px from its torso.
+        for name, first_mask, extra in (("inside blanked mask", person_mask(150, 250), pose(170)),
+                                        ("near first torso", person_mask(180, 220), pose(245))):
+            with self.subTest(name):
+                result, _ = self.run_pass([pose(200)], [first_mask], [extra], [person_mask(0, 10)])
+                self.assertEqual(len(result.pose_landmarks), 1)
+
+    def test_second_pass_runs_only_for_exactly_one_pose_with_a_mask(self):
+        for poses, masks in (([], []), ([pose(200), pose(450)], [person_mask(150, 250), person_mask(400, 500)]),
+                             ([pose(200)], [])):
+            with self.subTest(poses=len(poses), masks=len(masks)):
+                result, image = self.run_pass(poses, masks, [pose(450)], [person_mask(400, 500)])
+                image.detect.assert_not_called()
+                self.assertEqual(len(result.pose_landmarks), len(poses))
+
+    def test_close_releases_both_models(self):
+        video, image = Mock(), Mock()
+        video.close.side_effect = RuntimeError("boom")
+        with self.assertRaises(RuntimeError):
+            SecondPassLandmarker(FAKE_MP, video, image).close()
+        image.close.assert_called_once()
 
 
 class PoseDiagnosticDisplayTest(unittest.TestCase):

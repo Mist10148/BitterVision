@@ -245,3 +245,45 @@ Tasks 3.1–3.3 work already pushed on November 15–16, so it was **not merged*
 it remains only on the local branch `backup/claude-cache-2026-11-16`. The
 check-in draft is marked as a superseded snapshot. No camera, GPU inference,
 participant media, or sub-agents were used. Human review of the draft pending.
+
+## Two-person tracking visibility — November 24, 2026 (PHT)
+
+Claude Code (Anthropic, Opus 5.5), at one team member's request and after their
+approval of a written plan, replayed a private operator recording locally
+(screen-crop replay; frames stayed in a temporary local folder and were deleted;
+nothing was uploaded or committed), downloaded the official Full pose model into
+ignored `.models/` for a data-gated comparison (not adopted), and changed
+`scripts/pose_diagnostic.py` (identity-stable skeleton colors and labels,
+explained torso rejection) and `scripts/operator_ui.py` (pair / partner-lost /
+one-participant status wording), with tests in `tests/test_perception.py` and
+`tests/test_operator_ui.py`. Results are in the November 24 section of
+`docs/TEST_REPORT.md`. No hug thresholds were changed, no live camera trial was
+run, no sub-agents were used, and commits/pushes were made only when the team
+member asked. Human review pending.
+At the team member's request it then added a masked second detection pass
+(`SecondPassLandmarker` in `scripts/pose_diagnostic.py`, tests in
+`tests/test_pose_diagnostic.py`), measured on the same local replay; an
+every-other-frame variant was measured and rejected. It then added clothing-color
+identity to `scripts/perception.py` (with `scripts/perception_worker.py` and
+`scripts/pose_diagnostic.py` passing the source frame; tests in
+`tests/test_perception.py`), and compared torchvision Keypoint R-CNN on the same
+replay (weights downloaded to the local torch cache; not adopted). Finally, at
+the team member's request, it revised the hug rule (`scripts/hug_evidence.py`,
+`scripts/interaction.py`, tracker identity during contact in
+`scripts/perception.py`, evidence panel in `scripts/pose_diagnostic.py`).
+It updated the affected tests and `docs/TECHNICAL.md`, and chose provisional
+thresholds by eye-labeling intervals of the same local recording.
+
+On November 24, at the team member's request and after approval of a plan, OpenAI Codex
+modified the live hug timing, contact and arm thresholds and added a bounded single-outline
+hold, cover and reconstruction behavior for a possibly merged confirmed pair. It added
+automated tests, replayed the existing private recording locally and produced an offline
+comparison video; footage was not uploaded or committed. The hold is heuristic and can
+cover an incomplete outline or remain active after separation. Live testing and human
+review remain pending.
+
+At the team member's subsequent request, OpenAI Codex added a padded pair envelope
+and a bounded empty-detection hold to the live cover and reconstruction pipeline,
+with automated tests and an offline replay of the same local private recording.
+The resulting estimate is partial and may hide background or miss body parts. It
+has not been validated in a live participant trial.

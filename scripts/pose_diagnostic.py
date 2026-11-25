@@ -18,7 +18,7 @@ try:
     from .perception_worker import PerceptionWorker, PerceptionRequest
     from .hug_evidence import HugEvidenceCalculator
     from .interaction import InteractionMachine
-    from .cover import CoverConfig, apply_cover
+    from .cover import CoverConfig, CoverStabilizer
     from .operator_ui import OperatorControls, OperatorTiming, TRACKBAR, render_operator
     from .reconstruction import ReconstructionController, ReconstructionWorker, ReconstructionConfig, render_snapshot
 except ImportError:
@@ -27,7 +27,7 @@ except ImportError:
     from perception_worker import PerceptionWorker, PerceptionRequest
     from hug_evidence import HugEvidenceCalculator
     from interaction import InteractionMachine
-    from cover import CoverConfig, apply_cover
+    from cover import CoverConfig, CoverStabilizer
     from operator_ui import OperatorControls, OperatorTiming, TRACKBAR, render_operator
     from reconstruction import ReconstructionController, ReconstructionWorker, ReconstructionConfig, render_snapshot
 
@@ -55,6 +55,9 @@ SCENARIOS = {
     ord("6"): ("bystander", 3),
 }
 POSE_COLORS = ((40, 220, 255), (255, 180, 40), (80, 255, 90))
+# Tracked skeletons take their color from the persistent ID; uncertain ones are thin gray.
+TRACK_COLORS = POSE_COLORS + ((230, 90, 255), (60, 120, 255), (255, 255, 120))
+UNCERTAIN_COLOR = (150, 150, 150)
 POSE_CONNECTIONS = (
     (0, 1), (1, 2), (2, 3), (3, 7), (0, 4), (4, 5), (5, 6), (6, 8), (9, 10),
     (11, 12), (11, 13), (13, 15), (15, 17), (15, 19), (15, 21), (17, 19),
@@ -72,13 +75,13 @@ def _sha256(path):
     return digest.hexdigest().upper()
 
 
-def _make_landmarker(mp, model_path):
+def _landmarker(mp, model_path, running_mode):
     options = mp.tasks.vision.PoseLandmarkerOptions(
         base_options=mp.tasks.BaseOptions(
             model_asset_path=str(model_path),
             delegate=mp.tasks.BaseOptions.Delegate.CPU,
         ),
-        running_mode=mp.tasks.vision.RunningMode.VIDEO,
+        running_mode=running_mode,
         num_poses=MAX_POSES,
         min_pose_detection_confidence=0.5,
         min_pose_presence_confidence=0.5,
@@ -86,6 +89,77 @@ def _make_landmarker(mp, model_path):
         output_segmentation_masks=True,
     )
     return mp.tasks.vision.PoseLandmarker.create_from_options(options)
+
+
+def _make_landmarker(mp, model_path):
+    modes = mp.tasks.vision.RunningMode
+    # IMAGE mode keeps the doctored second-pass input out of VIDEO-mode temporal state.
+    return SecondPassLandmarker(mp, _landmarker(mp, model_path, modes.VIDEO),
+                                _landmarker(mp, model_path, modes.IMAGE))
+
+
+def _torso_px(pose, width, height):
+    points = [(pose[i].x * width, pose[i].y * height) for i in (11, 12, 23, 24)]
+    shoulder = ((points[0][0] + points[1][0]) / 2, (points[0][1] + points[1][1]) / 2)
+    hip = ((points[2][0] + points[3][0]) / 2, (points[2][1] + points[3][1]) / 2)
+    center = (shoulder[0] / 2 + hip[0] / 2, shoulder[1] / 2 + hip[1] / 2)
+    return center, max(1.0, math.dist(shoulder, hip))
+
+
+class SecondPassLandmarker:
+    """When only one person is found, blank that person's mask and look once more for a partner.
+
+    Overlapping people often hide the second pose from the detector; removing the first
+    body exposes it. At most one extra pose is added, and only if its torso lies outside
+    the blanked region and away from the first torso, so it cannot duplicate person one.
+    """
+
+    FILL = 127
+    DILATION = 9  # px kernel; covers soft mask edges so the first body is not re-detected
+
+    def __init__(self, mp, video, image):
+        import cv2
+        import numpy
+        self.mp, self.cv2, self.np = mp, cv2, numpy
+        self.video, self.image = video, image
+
+    def detect_for_video(self, image, timestamp_ms):
+        result = self.video.detect_for_video(image, timestamp_ms)
+        poses = list(getattr(result, "pose_landmarks", None) or [])
+        masks = list(getattr(result, "segmentation_masks", None) or [])
+        # Runs on every one-person frame: hug timing needs pairs on consecutive frames.
+        if len(poses) != 1 or len(masks) != 1:
+            return result
+        np, cv2 = self.np, self.cv2
+        rgb = np.asarray(image.numpy_view())
+        mask = _mask_array(masks[0], np)
+        if mask is None or rgb.ndim != 3 or mask.shape != rgb.shape[:2]:
+            return result
+        covered = cv2.dilate((mask > 0.5).astype(np.uint8), np.ones((self.DILATION, self.DILATION), np.uint8))
+        doctored = rgb.copy()
+        doctored[covered > 0] = self.FILL
+        extra = self.image.detect(self.mp.Image(image_format=self.mp.ImageFormat.SRGB,
+                                                data=np.ascontiguousarray(doctored)))
+        height, width = covered.shape
+        first_center, first_length = _torso_px(poses[0], width, height)
+        for pose, extra_mask in zip(getattr(extra, "pose_landmarks", None) or [],
+                                    getattr(extra, "segmentation_masks", None) or []):
+            if len(pose) != 33:
+                continue
+            (x, y), length = _torso_px(pose, width, height)
+            if not all(math.isfinite(value) for value in (x, y, length)):
+                continue
+            inside = 0 <= x < width and 0 <= y < height and covered[int(y), int(x)]
+            if inside or math.dist((x, y), first_center) < 0.5 * (length + first_length) / 2:
+                continue
+            return SimpleNamespace(pose_landmarks=poses + [pose], segmentation_masks=masks + [extra_mask])
+        return result
+
+    def close(self):
+        try:
+            self.video.close()
+        finally:
+            self.image.close()
 
 
 def _bgr_to_rgb(frame, cv2, np):
@@ -97,11 +171,12 @@ def _timestamp_ms(read_ns, start_ns, previous_ms):
     return elapsed_ms if previous_ms is None else max(previous_ms + 1, elapsed_ms)
 
 
-def _draw_pose_landmarks(cv2, display, poses):
+def _draw_pose_landmarks(cv2, display, poses, colors=None):
     height, width = display.shape[:2]
     low_visibility = []
     for pose_index, landmarks in enumerate(poses[:MAX_POSES]):
-        color = POSE_COLORS[pose_index]
+        color = colors[pose_index] if colors else POSE_COLORS[pose_index]
+        thickness = 1 if color == UNCERTAIN_COLOR else 2
         points = []
         for landmark_index, landmark in enumerate(landmarks):
             x = int(round(landmark.x * width))
@@ -112,7 +187,7 @@ def _draw_pose_landmarks(cv2, display, poses):
                 low_visibility.append((pose_index, landmark_index))
         for start, end in POSE_CONNECTIONS:
             if start < len(points) and end < len(points) and points[start] and points[end]:
-                cv2.line(display, points[start], points[end], color, 2, cv2.LINE_AA)
+                cv2.line(display, points[start], points[end], color, thickness, cv2.LINE_AA)
         for landmark_index, point in enumerate(points):
             if point is not None:
                 visibility = getattr(landmarks[landmark_index], "visibility", 1.0)
@@ -177,6 +252,31 @@ def _tracking_label(observation):
     return f"{identity} {observation.status}"
 
 
+def _identity_color(observation):
+    if observation.track_id is None:
+        return UNCERTAIN_COLOR
+    return TRACK_COLORS[(observation.track_id - 1) % len(TRACK_COLORS)]
+
+
+def _skeleton_label(observation):
+    """On-body label lines: status word always present, plus why a seen torso is unusable."""
+    lines = [_tracking_label(observation)]
+    if observation.status == "unavailable" and any("torso confidence" in r for r in observation.reasons):
+        lines.append("torso unconfirmed")
+    return lines
+
+
+def _label_anchor(observation):
+    if observation.torso_center is not None:
+        return observation.torso_center
+    if len(observation.landmarks) == 33:
+        left, right = observation.landmarks[11], observation.landmarks[12]
+        anchor = (left.x / 2 + right.x / 2, left.y / 2 + right.y / 2)
+        if all(math.isfinite(value) for value in anchor):
+            return anchor
+    return None
+
+
 def _build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenario, warmup, tracking=None):
     poses = list(getattr(result, "pose_landmarks", None) or [])
     masks = list(getattr(result, "segmentation_masks", None) or [])
@@ -190,15 +290,22 @@ def _build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenar
                   for p in observation.landmarks] for observation in tracking.observations]
         masks = [observation.mask for observation in tracking.observations]
     source = frame.copy()
-    low_visibility = _draw_pose_landmarks(cv2, source, poses)
+    colors = [_identity_color(o) for o in tracking.observations] if tracking is not None else None
+    low_visibility = _draw_pose_landmarks(cv2, source, poses, colors)
     if tracking is not None:
         for observation in tracking.observations:
-            if observation.torso_center is not None:
-                x, y = observation.torso_center
-                x = int(max(0, min(width - 1, x)))
-                y = int(min(height - 1, max(100, y)))
-                cv2.putText(source, _tracking_label(observation), (x, y), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.5, (255, 255, 255), 1, cv2.LINE_AA)
+            anchor = _label_anchor(observation)
+            if anchor is not None:
+                lines = _skeleton_label(observation)
+                for index, label in enumerate(lines):
+                    text_width = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)[0][0]
+                    # Keep the whole label inside the frame instead of clipping at the edge.
+                    x = int(max(0, min(width - 1 - text_width, anchor[0])))
+                    y = int(min(height - 1, max(100, anchor[1]) + index * 18))
+                    # Dark outline keeps colored labels readable on any background.
+                    cv2.putText(source, label, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3, cv2.LINE_AA)
+                    cv2.putText(source, label, (x, y), cv2.FONT_HERSHEY_SIMPLEX,
+                                0.5, _identity_color(observation), 1, cv2.LINE_AA)
     active = f"interval={scenario[0]} expected={scenario[1]}" if scenario else "interval=none"
     warm = f"warm-up (first {WARMUP_FRAMES} processed)" if warmup else "timing active"
     header = [
@@ -251,10 +358,11 @@ def _build_dashboard(cv2, np, frame, result, sequence, read_ns, start_ns, scenar
         if tracking is not None and slot < len(tracking.observations):
             observation = tracking.observations[slot]
             panel = _caption(cv2, panel, (
-                f"Frame {sequence} | slot {slot} | {_tracking_label(observation)}",
+                f"Frame {sequence} | slot {slot} | {_tracking_label(observation)} | color follows ID",
                 "Source-aligned probability mask" if observation.mask is not None else "Mask unavailable; overlay suppressed",
                 "; ".join(observation.reasons)[:100] or "Identity matching is provisional; validate with participants",
             ))
+            cv2.rectangle(panel, (panel.shape[1] - 26, 6), (panel.shape[1] - 8, 24), _identity_color(observation), -1)
         panels.append(panel)
     return np.vstack((np.hstack(panels[:2]), np.hstack(panels[2:])))
 
@@ -270,7 +378,7 @@ def _timing_summary(values):
 def _append_evidence_panel(cv2, np, dashboard, evidence, tracking):
     if evidence.metadata != tracking.metadata:
         raise ValueError("Evidence does not belong to the displayed tracking frame")
-    lines = ["HUG EVIDENCE (provisional; not confirmation) | P=proximity A=arms M=movement"]
+    lines = ["HUG EVIDENCE (provisional; not confirmation) | P=proximity A=arms C=contact M=movement"]
     if not evidence.pairs:
         lines.append("Fewer than two eligible tracks; pair evidence unavailable")
     for pair in evidence.pairs[:3]:
@@ -278,7 +386,8 @@ def _append_evidence_panel(cv2, np, dashboard, evidence, tracking):
             value = "-" if cue.value is None else f"{cue.value:.3f}"
             return f"{cue.status} {value}"
         lines.extend((
-            f"IDs {pair.pair[0]}/{pair.pair[1]} {pair.status} | P {summary(pair.proximity)} | A {summary(pair.arm)} | M {summary(pair.movement)}",
+            f"IDs {pair.pair[0]}/{pair.pair[1]} {pair.status} | P {summary(pair.proximity)} | A {summary(pair.arm)}"
+            + (f" | C {summary(pair.contact)}" if pair.contact is not None else "") + f" | M {summary(pair.movement)}",
             f"P: {pair.proximity.reason} | A: {pair.arm.reason}",
             f"M: {pair.movement.reason}",
             "Arm features: " + (", ".join(pair.arm_features) or "none usable"),
@@ -432,6 +541,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
     tracker = ParticipantTracker() if tracking or hug_evidence or interaction or cover else None
     evidence_calculator = HugEvidenceCalculator() if hug_evidence or interaction or cover else None
     interaction_machine = InteractionMachine() if interaction or cover else None
+    cover_stabilizer = CoverStabilizer() if cover else None
     interaction_enabled = True
     pending_reset = False
     last_dashboard = None
@@ -485,6 +595,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
         tracker.reset()
         evidence_calculator.reset()
         interaction_machine.reset()
+        cover_stabilizer.reset()
         timing.clear_pending()
         last_dashboard = last_display_read_ns = None
         if snapshot_created:
@@ -505,7 +616,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
         print(
             f"Model={model_name} path={model_path} sha256={checksum} "
             "delegate=CPU mode=VIDEO num_poses=3 segmentation_masks=True "
-            "confidence=(0.5,0.5,0.5)"
+            "confidence=(0.5,0.5,0.5) second_pass=masked-partner"
         )
         if reconstruct:
             perception_worker = (perception_factory or PerceptionWorker)(model_path)
@@ -672,7 +783,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                 if tracker is not None:
                     height, width = frame.shape[:2]
                     metadata = FrameMetadata(sequence, read_ns / 1e9, width, height, scene_generation)
-                    tracked = tracker.update(adapted if adapted is not None else adapt_result(metadata, result))
+                    tracked = tracker.update(adapted if adapted is not None else adapt_result(metadata, result, frame))
                 if metrics is not None:
                     metrics.sample('tracking_ms', (clock_ns() - processing_started_ns) / 1e6)
                 rules_started_ns = clock_ns() if metrics is not None else 0
@@ -696,7 +807,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                             dashboard = _append_interaction_panel(cv2, np, dashboard, interaction_result, tracked)
                         if cover:
                             cover_started_ns = clock_ns() if metrics is not None else 0
-                            covered = apply_cover(frame, tracked.metadata, tracked, interaction_result, cover_config)
+                            covered = cover_stabilizer.update(frame, tracked, interaction_result, cover_config)
                             if metrics is not None:
                                 metrics.sample('cover_ms', (clock_ns() - cover_started_ns) / 1e6)
                             if not operator:

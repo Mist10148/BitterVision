@@ -287,6 +287,8 @@ Next action (if incomplete): The operator should identify the intended camera, s
 AI usage entry (if applicable): AI-007 in docs/AI_DISCLOSURE.md.
 ```
 
+**November 24, 2026 update (screen-crop replay, not a live trial):** Full float16 v1 was compared with Lite on a local operator recording. Full lost pairs in every window (e.g. 62→48 apart, 19→7 side-by-side), produced more new IDs, and reached p95 ≈108 ms; it was not adopted. Neither model detects the second person during contact on this footage (0/70 pair samples). The live model-size comparison and the hug-interval observations above stay open until a staged webcam trial. See the November 24 section of `docs/TEST_REPORT.md`. A masked second detection pass (blank the one detected person, detect again) was then added: replay pair samples during the two hugs rose from 0/70 to 15/70 and from 1/68 to 30/68, with no extra duplicates and p95 ≈ 44–46 ms on a quiet laptop. The deepest contact still shows one person; live validation remains open.
+
 ### Task 1.5 — Run the first real inpainting experiment on the RTX 4050
 
 - [x] Choose a traceable pretrained LaMa/Big-LaMa checkpoint and an inference integration; inspect checkpoint and wrapper provenance/terms separately.
@@ -381,6 +383,8 @@ Definition evidence: [Technical notes](TECHNICAL.md) contain the initial rule, w
 
 **Task 2.1 coding evidence — November 9, 2026 (PHT):** The user-approved coding scope is implemented in `scripts/perception.py` and the opt-in `--tracking` diagnostic. Typed frame/observation/result records preserve source coordinates and actual read time. Matching is one-to-one, gated, and conservative; ambiguous observations have no ID, lost summaries carry no stale masks, and IDs are not reused after reset. `tests/test_perception.py` covers adapter validation, reorder/mask ownership, crossing/bystander competition, loss/re-entry, timestamp ordering, resets, and mocked diagnostic integration. Full verification commands/results and the local CPU-only test-environment limitation are recorded in `docs/TEST_REPORT.md`. No webcam or participant trial, human review, threshold calibration, or live identity reliability is claimed. Task 2.1 coding completion does not close its live-validation item or the Phase 1 feasibility gaps. AI usage: AI-010.
 
+**November 24, 2026 update:** A local operator-recording replay showed stable IDs whenever two poses are detected (0.1–0.2 s dropouts recover the same ID), but one confirmed ID transfer while only one pose was detected during contact (46.6–48.8 s). Tracker gate and timeout variants did not help and were not adopted. New tests cover two→one→two recovery, weak hip presence and a bystander next to a partner. A follow-up added clothing-color identity (refuse mismatched colors, re-identify returning people, mark merged skeletons ambiguous): on the replay the second approach went from 4 identity switches to 0. The live-validation item above stays open. See the November 24 section of `docs/TEST_REPORT.md`.
+
 ### Task 2.2 — Implement the sustained-hug evidence calculation
 
 - [x] Calculate normalized torso proximity in consistent pixel coordinates, accounting for image aspect ratio.
@@ -395,6 +399,8 @@ Definition evidence: [Technical notes](TECHNICAL.md) contain the initial rule, w
 **Done when:** Each candidate decision can be explained from visible evidence and tested on the recordings.
 
 **Task 2.2 coding evidence — November 9, 2026 (PHT):** User-approved coding scope implemented in `scripts/hug_evidence.py`, with opt-in `--hug-evidence` diagnostic integration. Every eligible track pair gets independent proximity, wrist/forearm, and movement evidence with pass/fail/unavailable explanations. Fresh same-pair history is required; lost/ambiguous identities never contribute unseen evidence. `tests/test_hug_evidence.py` adds deterministic geometry/history and mocked diagnostic checks. Thresholds are documented in `docs/TECHNICAL.md` and remain provisional. Full-suite/CLI/compile results are recorded in `docs/TEST_REPORT.md`. Recorded hugs/negative interactions, systematic false-positive analysis, tuning, human review, and earlier live-validation gaps remain pending. No Task 2.3 timing/confirmation or downstream effect was added. AI usage: AI-011.
+
+**November 24, 2026 update:** The rules were compared against one local recording with two hugs and three negative intervals (apart, side by side, separating). The original rule never confirmed: hugging arms wrap behind the partner, and movement history was almost always unavailable. Proximity and arm values overlapped between hugs and standing side by side. A required body-contact cue (touching segmentation outlines) was added, along with a raised-arm alternative for the arm cue; movement became veto-only. On the replay both hugs confirm with no false confirmations. The comparison item above stays open: one clip, and no handshakes, side hugs, selfies or walk-pasts were recorded. See the November 24 section of `docs/TEST_REPORT.md` and `docs/TECHNICAL.md`.
 
 ### Task 2.3 — Implement timing, confirmation, and release states
 
@@ -412,6 +418,14 @@ Definition evidence: [Technical notes](TECHNICAL.md) contain the initial rule, w
 **Done when:** State changes are reproducible and do not depend on the laptop maintaining a particular frame rate.
 
 **Task 2.3 coding evidence — November 9, 2026 (PHT):** User-approved coding scope implemented in `scripts/interaction.py` with opt-in `--interaction` integration, next-frame d/r controls, bounded state/progress panel, and one-shot confirmation logging. Idle selection waits for one passing pair; observed-time candidates and confirmed pair locks do not transfer identity or timing. Generations invalidate obsolete interactions on termination/reset/mode/scene changes. `tests/test_interaction.py` adds 30 deterministic state/timing and synthetic/mocked integration checks; full-suite and CLI/compile results are in `docs/TEST_REPORT.md`. Defaults remain provisional and uncalibrated. Human review, real recordings, live participant trials, Phase 1/Task 2.1 validation gaps, and Task 2.2 false-positive analysis remain pending. No cover, reconstruction, or cache was added. AI usage: AI-012.
+
+**November 24, 2026 update:** Timing now credits each observed passing frame with its own frame interval (missing frames add nothing). Missing identity, unavailable cues and momentary arm/contact misses pause a candidate for up to 1.0 s; only separation resets it. Defaults changed to 1.2 s confirmation, 1.0 s pause and 1.5 s release, from one recording; they remain provisional. Limitation: a ≈5 s one-skeleton blend still releases a confirmed hug mid-embrace. Real calibration items above stay open.
+
+**Later November 24 update:** The live app now uses a provisional 0.8 s confirmation, more permissive contact/arm thresholds and a bounded hold for one nearby outline after a confirmed pair blends. This can cover an incomplete outline or continue after someone leaves unseen; it is not proof of two identities. The replay improved but still flickers and sometimes stays active after separation. The earlier figures above describe the previous version; live calibration remains open.
+
+**November 25 live trial with the team member and his brother:** With both participants' consent, run the actual application on the demo laptop and fixed webcam. Frame both full bodies and select High sensitivity. Try several full and half hugs of different lengths, separating fully between trials; also try standing close, a selfie pose, a handshake and walking past. For each attempt note whether the hug was detected, whether both bodies disappeared completely, flicker or delays, whether the effect stopped after separation, and any false trigger. Check reset, exit/restart and reconstruction responsiveness. Record only with both participants' permission; keep footage local and do not commit it. Record the date, settings and honest results in `docs/TEST_REPORT.md`; do not check live-validation tasks until actually completed.
+
+**Later November 24 stabilization:** The live effect now uses a padded pair envelope and a 0.6-second hold through empty detections. This can reduce flicker but may cover background, miss people who move beyond the estimate, and hold after separation. Check the full outline and delay particularly carefully in the live trial; no live items are closed by replay results.
 
 ### Task 2.4 — Build the selected-participant mask and immediate cover
 
@@ -447,6 +461,8 @@ Definition evidence: [Technical notes](TECHNICAL.md) contain the initial rule, w
 **Done when:** Another team member can operate the working detection/cover prototype using the displayed controls.
 
 **Task 2.5 coding evidence — November 9, 2026 (PHT):** Coding complete; live operator validation, calibration, and human review pending. Opt-in `--operator` adds aligned comparison images, explicit statuses/help, Single Defense Mode/reset controls, three provisional geometry presets with trackbar/keyboard synchronization, optional separate debug, and bounded application timing. All 129 tests passed, including 16 new preset/control/render/timing/integration checks. Direct/package help, compilation, whitespace checks, and synthetic visual inspection passed. No dependency was added or webcam/model inference run. Live moving-participant controls, native trackbar usability, actual hardware latency, clean physical restart, and another teammate's operating trial remain open; see `docs/TEST_REPORT.md`. The two unchecked items retain these live requirements. AI usage: AI-014.
+
+**November 24, 2026 update:** Idle status now distinguishes PAIR TRACKED (evaluating; no hug yet), PARTNER TEMPORARILY LOST, ONE PARTICIPANT TRACKED, torso not confirmed, and ambiguous identity with no pair designated; debug skeleton colors follow the track ID, and uncertain skeletons are gray with status words. Each state is text-labeled, but the readable-contrast and clean exit/restart item stays open until a live operator check. See the November 24 section of `docs/TEST_REPORT.md`.
 
 ### Task 2.6 — Connect an early asynchronous reconstruction worker
 

@@ -411,6 +411,21 @@ class ControllerTest(unittest.TestCase):
         req = self.worker.submit.call_args.args[0]
         return result_for(req, 15, error)
 
+    def test_blended_outline_can_request_reconstruction_and_remains_partial(self):
+        blended = replace(self.interaction, identity_trusted=False, blended_index=0)
+        partial = replace(self.cover, status="partial")
+        self.update(interaction=blended, cover=partial)
+        self.worker.submit.assert_called_once()
+        self.assertTrue(self.controller.fallback.any())
+        self.assertIn("PARTIAL", self.controller.status.display)
+
+    def test_short_estimated_cover_can_request_reconstruction_without_trusted_identity(self):
+        missing = replace(self.interaction, identity_trusted=False)
+        estimated = replace(self.cover, status="partial", estimated=True)
+        self.update(interaction=missing, cover=estimated)
+        self.worker.submit.assert_called_once()
+        self.assertTrue(self.controller.fallback.any())
+
     def test_cache_movement_growth_ownership_and_reset(self):
         self.update()
         first = self.completion()
@@ -826,7 +841,7 @@ class DiagnosticTest(unittest.TestCase):
             model, capture = Mock(), Mock()
             stack.enter_context(patch("scripts.pose_diagnostic.PerceptionWorker", return_value=ImmediatePerception(model)))
             pose = synthetic_pose_result()
-            pose.segmentation_masks = [rectangle(), rectangle(280)]
+            pose.segmentation_masks = [rectangle(150, width=80), rectangle(225, width=80)]  # touching
             model.detect_for_video.return_value = pose
             capture.read.return_value = (True, np.full((480, 640, 3), 123, np.uint8))
             for name, value in (("_sha256", "checksum"), ("_make_landmarker", model), ("_open_camera", capture)):
