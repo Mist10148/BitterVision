@@ -400,7 +400,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                    hug_evidence=False, interaction=False, cover=False, operator=False, reconstruct=False, cover_config=None, long_side=320,
                    metrics=None, capture_factory=None, perception_factory=None, reconstruction_factory=None,
                    control_source=None, on_capture=None, on_processed=None, on_key=None, trial_status=None,
-                   initial_sensitivity=1):
+                   initial_sensitivity=1, operator_renderer=None):
     clock_ns = clock_ns or time.perf_counter_ns
     cover_config = cover_config or CoverConfig()
     model_path = MODEL_PATHS[model_name]
@@ -736,12 +736,12 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                                       f"total_ms={snapshot.elapsed_ms:.1f} adapter_ms={snapshot.adapter_ms:.1f}")
                             cv2.imshow(snapshot_window, render_snapshot(snapshot))
                         render_started_ns = clock_ns() if metrics is not None else 0
-                        dashboard = render_operator(frame, tracked, interaction_result, reconstructor.covered, controls, timing,
+                        dashboard = (operator_renderer or render_operator)(frame, tracked, interaction_result, reconstructor.covered, controls, timing,
                                                     reconstruction=reconstructor.status)
                         if metrics is not None:
                             metrics.sample('render_ms', (clock_ns() - render_started_ns) / 1e6)
                     else:
-                        dashboard = render_operator(frame, tracked, interaction_result, covered, controls, timing)
+                        dashboard = (operator_renderer or render_operator)(frame, tracked, interaction_result, covered, controls, timing)
             display_dashboard = dashboard
             if reconstruct:
                 display_dashboard = np.vstack((dashboard, np.full((24, dashboard.shape[1], 3), 24, np.uint8)))
@@ -912,6 +912,21 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
     return status
 
 
+def _run_qt(args, cv2, mp, np, cover_config, metrics):
+    try:
+        try:
+            from .qt_operator import run_qt_operator
+        except ImportError as exc:
+            if 'PySide6' in str(exc):
+                raise
+            from qt_operator import run_qt_operator
+    except ImportError as exc:
+        _error(args.index, f"Qt dashboard unavailable: {exc}", "Install requirements-ui.txt into the project .venv, or omit --ui qt.")
+        return 1
+    return run_qt_operator(run_diagnostic, cv2, mp, np, SCENARIOS, args.index, args.model, args.save_stills,
+                           args.reconstruct, cover_config=cover_config, long_side=args.long_side, metrics=metrics)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--index", type=_camera_index, default=0, help="OpenCV camera index (default: 0)")
@@ -927,12 +942,16 @@ def main(argv=None):
     parser.add_argument("--feather", type=float, default=2, help="outward feather radius at 640x480 (default: 2)")
     parser.add_argument('--long-side', type=int, default=320, help='reconstruction long-side cap (default: 320)')
     parser.add_argument('--metrics-output', type=Path, help='new directory for numeric telemetry and summary')
+    parser.add_argument('--ui', choices=('opencv', 'qt'), default='opencv',
+                        help='operator presentation: opencv (default) or the qt dashboard (needs requirements-ui.txt)')
     args = parser.parse_args(argv)
     try:
         cover_config = CoverConfig(dilation_radius=args.dilation, feather_radius=args.feather)
         ReconstructionConfig(long_side=args.long_side)
         if args.metrics_output and not args.reconstruct:
             parser.error('--metrics-output requires --reconstruct')
+        if args.ui == 'qt' and not (args.operator or args.reconstruct):
+            parser.error('--ui qt requires --operator or --reconstruct')
     except ValueError as exc:
         parser.error(str(exc))
     try:
@@ -955,6 +974,9 @@ def main(argv=None):
         sampler.start()
     status = 1
     try:
+        if args.ui == 'qt':
+            status = _run_qt(args, cv2, mp, np, cover_config, metrics)
+            return status
         status = run_diagnostic(args.index, args.model, args.save_stills, cv2, mp, np,
                               tracking=args.tracking, hug_evidence=args.hug_evidence, interaction=args.interaction,
                               cover=args.cover, operator=args.operator, reconstruct=args.reconstruct, cover_config=cover_config,

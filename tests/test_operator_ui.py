@@ -141,16 +141,30 @@ class RenderTest(unittest.TestCase):
             shown = render_operator(frame, tracking, interaction, cover, OperatorControls(), OperatorTiming())
         self.assertLessEqual(shown.shape[1], 1200)
         self.assertLessEqual(shown.shape[0], 760)
-        width, height = 506, 380
-        x = (1200 - 2 * width) // 2
+        width, height, gap = 560, 420, 16
+        x = (1200 - 2 * width - gap) // 2
         expected = cv2.resize(frame, (width, height), interpolation=cv2.INTER_AREA)
         filtered = cv2.resize(cover.frame, (width, height), interpolation=cv2.INTER_AREA)
-        np.testing.assert_array_equal(shown[162:542, x:x + width], expected)
-        np.testing.assert_array_equal(shown[162:542, x + width:x + width * 2], filtered)
+        np.testing.assert_array_equal(shown[120:540, x:x + width], expected)
+        np.testing.assert_array_equal(shown[120:540, x + width + gap:x + 2 * width + gap], filtered)
         labels = [call.args[1] for call in draw.call_args_list]
         for expected_label in ("ORIGINAL", "FILTERED", "EMOTIONAL THREAT DETECTED", "uncalibrated",
-                               "Reconstruction not connected", "[ / ]", "N/A", "sensor buffering"):
+                               "Reconstruction not connected", "[ / ]"):
             self.assertTrue(any(expected_label in line for line in labels), expected_label)
+        self.assertFalse(any("sensor buffering" in line for line in labels))
+        controls = OperatorControls()
+        controls.debug = True
+        with patch.object(cv2, "putText", wraps=cv2.putText) as draw:
+            detailed = render_operator(frame, tracking, interaction, cover, controls, OperatorTiming())
+        self.assertEqual(detailed.shape, shown.shape)
+        labels = [call.args[1] for call in draw.call_args_list]
+        for expected_label in ("N/A", "sensor buffering", "mean torso lengths"):
+            self.assertTrue(any(expected_label in line for line in labels), expected_label)
+        for call in draw.call_args_list:
+            line, (tx, ty), font, scale = call.args[1:5]
+            self.assertLessEqual(tx + cv2.getTextSize(line, font, scale, 1)[0][0], detailed.shape[1])
+            if not line.startswith("d defense"):
+                self.assertLess(ty, detailed.shape[0] - 36)  # details never run into the key bar
         for call in draw.call_args_list:
             line, (tx, ty), font, scale = call.args[1:5]
             self.assertLessEqual(tx + cv2.getTextSize(line, font, scale, 1)[0][0], shown.shape[1])

@@ -141,53 +141,118 @@ def operator_status(interaction, covered, tracking, reconstruction=None):
     return "SEARCHING - looking for one qualifying pair"
 
 
+CANVAS_WIDTH, CANVAS_HEIGHT = 1200, 750
+GUTTER, PANEL_Y, PANEL_MAX_HEIGHT = 16, 120, 420
+FONT = cv2.FONT_HERSHEY_SIMPLEX
+BACKGROUND, BAR, TEXT, MUTED, DARK_TEXT = (24, 24, 24), (38, 38, 38), (240, 240, 240), (165, 165, 165), (20, 20, 20)
+GREEN, AMBER, ORANGE, RED, GRAY = (60, 140, 50), (0, 175, 240), (0, 120, 220), (45, 45, 205), (90, 90, 90)
+
+
+def _put(canvas, line, org, scale=0.5, color=TEXT, thickness=1, max_width=None):
+    """Draw text, shrinking it only when it would overflow its slot."""
+    limit = (max_width or canvas.shape[1] - org[0]) - 4
+    while scale > 0.3 and cv2.getTextSize(line, FONT, scale, thickness)[0][0] > limit:
+        scale -= 0.02
+    cv2.putText(canvas, line, org, FONT, scale, color, thickness, cv2.LINE_AA)
+
+
+def status_tone(interaction, status):
+    """One of disabled / threat / uncertain / candidate / idle, shared by both operator UIs."""
+    state = interaction.state
+    if state == InteractionState.DISABLED:
+        return "disabled"
+    if state in (InteractionState.CONFIRMED, InteractionState.RELEASING):
+        return "threat" if interaction.identity_trusted else "uncertain"
+    if state == InteractionState.CANDIDATE:
+        return "candidate"
+    return "uncertain" if status.startswith("TRACKING UNCERTAIN") else "idle"
+
+
+TONE_COLORS = {"disabled": (GRAY, TEXT), "threat": (RED, TEXT), "uncertain": (ORANGE, DARK_TEXT),
+               "candidate": (AMBER, DARK_TEXT), "idle": (GREEN, TEXT)}
+
+
+def banner_colors(interaction, status):
+    """(background, text) for the status banner: green idle, amber candidate, red covering."""
+    return TONE_COLORS[status_tone(interaction, status)]
+
+
+def _draw_header(output, interaction, controls, status):
+    output[:44] = BAR
+    _put(output, "BITTERVISION", (GUTTER, 30), 0.8, TEXT, 2)
+    mode_on = interaction.state != InteractionState.DISABLED
+    pills = ((f"DEFENSE {'ON' if mode_on else 'OFF'}", GREEN if mode_on else GRAY),
+             (f"SENSITIVITY {controls.preset.name.upper()}", (90, 70, 40)))
+    x = CANVAS_WIDTH - GUTTER
+    for label, color in pills:
+        width = cv2.getTextSize(label, FONT, 0.5, 1)[0][0] + 20
+        x -= width
+        cv2.rectangle(output, (x, 10), (x + width, 34), color, -1)
+        _put(output, label, (x + 10, 27), 0.5)
+        x -= 8
+    background, foreground = banner_colors(interaction, status)
+    output[44:92] = background
+    text_width = CANVAS_WIDTH - 2 * GUTTER
+    if interaction.state == InteractionState.CANDIDATE:
+        bar_x, text_width = CANVAS_WIDTH - GUTTER - 240, text_width - 256
+        progress = max(0.0, min(1.0, interaction.progress))
+        cv2.rectangle(output, (bar_x, 60), (bar_x + 240, 76), DARK_TEXT, 1)
+        cv2.rectangle(output, (bar_x + 2, 62), (bar_x + 2 + int(236 * progress), 74), DARK_TEXT, -1)
+    _put(output, status, (GUTTER, 76), 0.75, foreground, 2, text_width)
+
+
+def _draw_panels(output, frame, covered_frame, filtered_colors):
+    """Scale only the comparison images; borders and titles sit outside their pixels."""
+    height, width = frame.shape[:2]
+    scale = min((CANVAS_WIDTH - 3 * GUTTER) / (2 * width), PANEL_MAX_HEIGHT / height)
+    size = (max(1, int(width * scale)), max(1, int(height * scale)))
+    left = (CANVAS_WIDTH - 2 * size[0] - GUTTER) // 2
+    panels = ((frame, "ORIGINAL", (BAR, TEXT)), (covered_frame, "FILTERED", filtered_colors))
+    for index, (image, title, (color, title_color)) in enumerate(panels):
+        x = left + index * (size[0] + GUTTER)
+        cv2.rectangle(output, (x - 1, PANEL_Y - 25), (x + size[0], PANEL_Y + size[1]), color, 1)
+        output[PANEL_Y - 24:PANEL_Y, x:x + size[0]] = color
+        output[PANEL_Y:PANEL_Y + size[1], x:x + size[0]] = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+        _put(output, title, (x + 8, PANEL_Y - 7), 0.5, title_color, 1, size[0] - 8)
+    return PANEL_Y + size[1]
+
+
+def _draw_footer(output, top, lines, controls, reconstruction):
+    y = top + 30
+    for line, color in lines:
+        _put(output, line, (GUTTER, y), 0.48, color)
+        y += 22
+    output[CANVAS_HEIGHT - 36:] = BAR
+    camera_help = "  c camera  |" if reconstruction is not None else ""
+    keys = (f"d defense  |  r reset  |{camera_help}  [ / ] sensitivity  |  g details {'ON' if controls.debug else 'OFF'}"
+            "  |  q / Esc exit  |  1-6 / 0 scenarios  |  s still (--save-stills)")
+    _put(output, keys, (GUTTER, CANVAS_HEIGHT - 13), 0.48, MUTED)
+
+
 def render_operator(frame, tracking, interaction, covered, controls, timing, reconstruction=None):
-    """Scale only the comparison images; draw readable labels and help afterward."""
+    """Header, colored status banner, side-by-side panels, short footer; details only with g."""
     if tracking.metadata != interaction.metadata or tracking.metadata != covered.metadata:
         raise ValueError("Operator views must belong to the same frame")
     height, width = frame.shape[:2]
     if frame.shape != covered.frame.shape or (width, height) != (tracking.metadata.width, tracking.metadata.height):
         raise ValueError("Operator comparison must use source-sized aligned frames")
-    # A stable minimum canvas width keeps help readable even for tiny test inputs.
-    canvas_width = min(1200, max(960, width * 2))
-    scale = min(1.0, canvas_width / (2 * width), 380 / height)
-    panel_size = (max(1, int(width * scale)), max(1, int(height * scale)))
-    original = cv2.resize(frame, panel_size, interpolation=cv2.INTER_AREA)
-    filtered = cv2.resize(covered.frame, panel_size, interpolation=cv2.INTER_AREA)
-    images = np.hstack((original, filtered))
-    image_y = 162
-    output = np.full((image_y + panel_size[1] + 180, canvas_width, 3), (24, 24, 24), np.uint8)
-    image_x = (canvas_width - images.shape[1]) // 2
-    output[image_y:image_y + images.shape[0], image_x:image_x + images.shape[1]] = images
-
-    def text(line, y, x=14, scale=0.53, color=(240, 240, 240)):
-        cv2.putText(output, line, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, color, 1, cv2.LINE_AA)
-
-    preset = controls.preset
-    text(f"BITTERVISION | Single Defense Mode: {'OFF' if interaction.state == InteractionState.DISABLED else 'ON'}", 26, scale=0.65)
+    output = np.full((CANVAS_HEIGHT, CANVAS_WIDTH, 3), BACKGROUND, np.uint8)
     status = operator_status(interaction, covered, tracking, reconstruction)
-    text(status, 53, scale=0.56, color=(90, 220, 255))
-    text(f"Sensitivity: {preset.name} | torso <= {preset.proximity:.2f} / arm <= {preset.arm_distance:.2f} mean torso lengths", 79)
-    if reconstruction is None:
-        text("Presets provisional / uncalibrated | Reconstruction not connected", 103)
-    else:
-        text(f"Presets uncalibrated | Reconstruction: {reconstruction.state.upper()} (cached where valid)", 103)
-    text(f"Frame {tracking.metadata.frame_id} | Pair {interaction.active_pair} | Debug {'ON' if controls.debug else 'OFF'}", 127)
-    text("ORIGINAL", 153, image_x + 8)
-    text("FILTERED", 153, image_x + panel_size[0] + 8)
-    footer_y = image_y + panel_size[1] + 23
-    # Bound text by character wrapping rather than shrinking the whole interface.
+    _draw_header(output, interaction, controls, status)
+    panel_bottom = _draw_panels(output, frame, covered.frame, banner_colors(interaction, status))
     reason = "; ".join(covered.reasons) if covered.status != "inactive" else interaction.reason
     if reconstruction is not None:
         reason = reconstruction.detail + " | " + reason
-    reason_lines = textwrap.wrap(reason, width=105)[:2]
-    for index, line in enumerate(reason_lines):
-        text(line, footer_y + index * 22)
-    for index, line in enumerate(timing.lines()):
-        text(line, footer_y + 48 + index * 22, scale=0.48)
-    camera_help = " | c reopen camera" if reconstruction is not None else ""
-    text(f"d mode | r reset{camera_help} | [ / ] sensitivity | g debug | q / Esc exit", footer_y + 121)
-    if reconstruction is not None:
-        text("After camera / scene changes: press r", 127, x=610, scale=0.43)
-    text("1-6 scenarios | 0 ends interval | s explicit consented still (--save-stills required)", footer_y + 146, scale=0.48)
+    lines = [(line, TEXT) for line in textwrap.wrap(reason, width=130)[:2]]
+    if reconstruction is None:
+        lines.append(("Presets provisional / uncalibrated | Reconstruction not connected", MUTED))
+    else:
+        lines.append((f"Presets uncalibrated | Reconstruction: {reconstruction.state.upper()} (cached where valid)"
+                      " | after camera / scene changes press r", MUTED))
+    if controls.debug:
+        preset = controls.preset
+        lines.append((f"Frame {tracking.metadata.frame_id} | Pair {interaction.active_pair} | torso <= {preset.proximity:.2f}"
+                      f" / arm <= {preset.arm_distance:.2f} mean torso lengths", MUTED))
+        lines.extend((line, MUTED) for line in timing.lines())
+    _draw_footer(output, panel_bottom, lines, controls, reconstruction)
     return output

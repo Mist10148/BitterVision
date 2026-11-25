@@ -207,7 +207,7 @@ Operator mode automatically enables the full detection/cover pipeline. It starts
 | d | Toggle Single Defense Mode on the next frame |
 | r | Reset interaction/evidence on the next frame; retain mode, sensitivity, and track IDs |
 | [ / ] | Decrease/increase sensitivity; synchronized with the three-position trackbar |
-| g | Toggle a separate diagnostic window with landmarks, masks, IDs, and evidence/timing details |
+| g | Toggle a separate diagnostic window with landmarks, masks, IDs, and evidence/timing details; also shows frame/pair, preset distances, and timing lines in the operator footer |
 | q / Esc / main-window close | Exit and release camera/model/windows |
 | 1–6 / 0 | Mark / end the existing diagnostic scenario intervals |
 | s | Save the operator comparison/status still only with `--save-stills` and consent from everyone visible |
@@ -223,6 +223,17 @@ Closing only the debug window hides diagnostics and keeps the operator view runn
 Distances are normalized by mean pair torso length. Higher values allow farther-apart geometry; confidence, identity, movement, persistence, gap, release, and masking safeguards stay fixed. All presets are **uncalibrated**; automated threshold checks do not establish real hug accuracy or an empirically tested operating range.
 
 Performance labels report distinct processed submissions per second over a rolling two-second window, the latest completed application-read-to-display-submission age, and the latest confirmation-to-first-visible-cover submission delay. Samples include OpenCV event pumping but exclude unknown sensor buffering and physical screen presentation; they are not raw camera FPS or sensor-to-screen latency. Confirmation duration is separate. Startup/unavailable measurements show `N/A`; delay can remain unavailable until a safe cover exists. Console summaries report up to the last 120 age/delay samples with p95.
+
+#### Qt dashboard (optional)
+
+A PySide6 desktop dashboard can replace the OpenCV operator window. The OpenCV processing loop is unchanged and runs on a worker thread; the dashboard only presents its state and sends the same keys.
+
+```powershell
+& .\.venv\Scripts\python.exe -m pip install -r requirements-ui.txt
+& .\.venv\Scripts\python.exe scripts\pose_diagnostic.py --index 0 --model lite --operator --ui qt
+```
+
+It shows the original and filtered feeds side by side at their true aspect ratio, a compact status line, buttons for every control above (defense, reset, sensitivity, scenario intervals, consented stills, diagnostics, camera reopen with `--reconstruct`), telemetry cards, and collapsible advanced details and console log. All keyboard shortcuts work unchanged. **F11** toggles presentation mode (fullscreen feeds, sidebar hidden); in presentation mode **Esc** first leaves fullscreen, otherwise it exits as before. Telemetry cards show only values the backend measures and read `N/A` until samples exist. There is no per-person tracking-confidence score, so the Tracking card shows tracker statuses and the visibility card shows mean MediaPipe landmark visibility. Calibration always reads *Uncalibrated*. If no fresh processed frame arrives for one second, the feeds are labelled as showing the last processed frame. Without `--ui qt`, the OpenCV window is used exactly as before.
 
 **Task 2.5 coding complete; live operator validation, calibration, and human review pending.** See the [operator handoff](docs/TEST_REPORT.md) before claiming hardware performance or team-member usability.
 
