@@ -1,7 +1,7 @@
-"""Circus design tokens, fonts and hand-painted decorations for the Qt operator dashboard.
+"""Gothic circus design system for the Qt operator dashboard: tokens, fonts, tickets, cabinet panels, gauge.
 
-Everything here is presentation only. Painting is cheap vector work on the UI thread;
-nothing touches the OpenCV processing loop.
+Everything here is presentation only. Expensive decoration is painted once into cached
+pixmaps (`Layer`); nothing touches the OpenCV processing loop.
 """
 
 import math
@@ -9,33 +9,47 @@ from pathlib import Path
 import sys
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import (QBrush, QColor, QFont, QFontDatabase, QFontMetricsF, QLinearGradient, QPainter,
-                           QPainterPath, QPen, QPixmap, QRadialGradient)
+from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetricsF, QLinearGradient, QPainter, QPainterPath,
+                           QPen, QPixmap, QRadialGradient)
 from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 FONT_DIR = Path(__file__).resolve().parents[1] / "assets" / "fonts"
 
 # Design tokens ------------------------------------------------------------
-RED, GOLD, BLUE, CREAM = QColor("#D62828"), QColor("#FFCC33"), QColor("#1648A6"), QColor("#FFF0D2")
-PLUM, PINK, INK, DEEP_RED = QColor("#24152E"), QColor("#FF579F"), QColor("#1A0F21"), QColor("#8E1B1B")
-PAPER_EDGE, GOLD_DARK, PLUM_LIGHT = QColor("#E9D3A6"), QColor("#B8860B"), QColor("#3A2347")
-FONTS = {"display": "Georgia", "serif": "Georgia", "body": "Segoe UI"}
+MIDNIGHT, CHARCOAL = QColor("#100D10"), QColor("#191419")
+VELVET, CHERRY = QColor("#861E2D"), QColor("#48151F")
+GOLD, GOLD_LIGHT = QColor("#B99A5E"), QColor("#DCC18A")
+PARCHMENT, FADED = QColor("#E5D5B5"), QColor("#A79B89")
+PLUM, EMERALD, ROSE, BLOOD = QColor("#302039"), QColor("#315747"), QColor("#9E526D"), QColor("#B9363E")
+AMBER, BRASS_DARK, INK = QColor("#B5843E"), QColor("#6E5A33"), QColor("#0A070A")
+FONTS = {"display": "Georgia", "serif": "Georgia", "body": "Segoe UI", "mono": "Consolas"}
 
 
 def load_fonts():
     """Register the bundled OFL fonts; fall back to installed faces if they are missing."""
-    for key, filename, fallback in (("display", "Rye-Regular.ttf", "Impact"),
-                                    ("serif", "DMSerifDisplay-Regular.ttf", "Georgia")):
+    for key, filename, fallback in (("display", "Rye-Regular.ttf", "Georgia"),
+                                    ("serif", "Cinzel-Variable.ttf", "Georgia")):
         font_id = QFontDatabase.addApplicationFont(str(FONT_DIR / filename))
         families = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
         FONTS[key] = families[0] if families else fallback
+    installed = set(QFontDatabase.families())
+    FONTS["mono"] = next((f for f in ("Cascadia Mono", "Consolas", "Courier New") if f in installed), "monospace")
     return FONTS
 
 
-def font(kind, size, bold=False):
+def font(kind, size, bold=False, spacing=0.0):
     face = QFont(FONTS[kind])
-    face.setPixelSize(int(size))
+    face.setPixelSize(max(1, int(size)))
     face.setBold(bold)
+    if spacing:
+        face.setLetterSpacing(QFont.AbsoluteSpacing, spacing)
+    return face
+
+
+def fit(face, text, width, minimum=8):
+    """Shrink `face` until `text` fits in `width`."""
+    while QFontMetricsF(face).horizontalAdvance(text) > width and face.pixelSize() > minimum:
+        face.setPixelSize(face.pixelSize() - 1)
     return face
 
 
@@ -51,6 +65,12 @@ def reduced_motion():
         return not enabled.value
     except (AttributeError, OSError):
         return False
+
+
+def alpha(color, value):
+    tinted = QColor(color)
+    tinted.setAlpha(int(value))
+    return tinted
 
 
 # Painting helpers ---------------------------------------------------------
@@ -71,6 +91,14 @@ def star_path(cx, cy, radius, inner=0.3):
 
 def draw_star(painter, cx, cy, radius, color=GOLD):
     painter.fillPath(star_path(cx, cy, radius), color)
+
+
+def draw_diamond(painter, cx, cy, radius, color=GOLD):
+    path = QPainterPath(QPointF(cx, cy - radius))
+    for x, y in ((cx + radius, cy), (cx, cy + radius), (cx - radius, cy)):
+        path.lineTo(x, y)
+    path.closeSubpath()
+    painter.fillPath(path, color)
 
 
 def heart_path(cx, cy, size):
@@ -96,7 +124,7 @@ def _sprite(key, size, draw):
     return _SPRITES[key]
 
 
-def draw_broken_heart(painter, cx, cy, size, split=0.0, color=RED):
+def draw_broken_heart(painter, cx, cy, size, split=0.0, color=BLOOD):
     """A heart cracked down the middle (cached sprite); `split` pushes the halves apart."""
     extent = size * 1.4
     sprite = _sprite(("heart", round(size), round(split, 2), color.rgba()), extent,
@@ -113,9 +141,7 @@ def _paint_broken_heart(painter, cx, cy, size, split, color):
     crack.lineTo(cx + size, cy - size)
     crack.closeSubpath()
     right, left = heart.intersected(crack), heart.subtracted(crack)
-    painter.save()
-    painter.setRenderHint(QPainter.Antialiasing)
-    painter.setPen(QPen(INK, max(1.5, size * 0.07)))
+    painter.setPen(QPen(GOLD, max(1.0, size * 0.06)))
     painter.setBrush(color)
     for half, dx in ((left, -split), (right, split)):
         painter.save()
@@ -124,85 +150,67 @@ def _paint_broken_heart(painter, cx, cy, size, split, color):
         painter.translate(-cx, -cy)
         painter.drawPath(half)
         painter.restore()
-    painter.restore()
 
 
-def outlined_text(painter, rect, text, face, fill, outline=INK, shadow=None, align=Qt.AlignCenter, stroke=3.0):
-    """Poster lettering: drop shadow, thick outline, solid fill. Shrinks to fit `rect`."""
-    metrics = QFontMetricsF(face)
-    while metrics.horizontalAdvance(text) > rect.width() - stroke * 2 and face.pixelSize() > 9:
-        face.setPixelSize(face.pixelSize() - 1)
-        metrics = QFontMetricsF(face)
-    width = metrics.horizontalAdvance(text)
-    if align & Qt.AlignLeft:
-        x = rect.left() + stroke
-    elif align & Qt.AlignRight:
-        x = rect.right() - width - stroke
-    else:
-        x = rect.center().x() - width / 2
-    y = rect.center().y() + (metrics.ascent() - metrics.descent()) / 2
-    path = QPainterPath()
-    path.addText(QPointF(x, y), face, text)
-    painter.save()
-    painter.setRenderHint(QPainter.Antialiasing)
-    if shadow is not None:
-        painter.fillPath(path.translated(stroke * 0.9, stroke * 0.9), shadow)
-    painter.strokePath(path, QPen(outline, stroke, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-    painter.fillPath(path, fill)
-    painter.restore()
+def ticket_path(rect, cut=6.0, stub_x=None, notch=3.5):
+    """Admission ticket: clipped corners, plus half-moon perforation bites where the stub tears off."""
+    path = QPainterPath(QPointF(rect.left() + cut, rect.top()))
+    for x, y in ((rect.right() - cut, rect.top()), (rect.right(), rect.top() + cut),
+                 (rect.right(), rect.bottom() - cut), (rect.right() - cut, rect.bottom()),
+                 (rect.left() + cut, rect.bottom()), (rect.left(), rect.bottom() - cut),
+                 (rect.left(), rect.top() + cut)):
+        path.lineTo(x, y)
+    path.closeSubpath()
+    if stub_x is not None:
+        for y in (rect.top(), rect.bottom()):
+            bite = QPainterPath()
+            bite.addEllipse(QPointF(stub_x, y), notch, notch)
+            path = path.subtracted(bite)
+    return path
 
 
-def ticket_path(rect, notch=8.0, corner=6.0):
-    """Carnival admit-one ticket: rounded corners and round notches in the side middles."""
-    outer = QPainterPath()
-    outer.addRoundedRect(rect, corner, corner)
-    for x in (rect.left(), rect.right()):
-        bite = QPainterPath()
-        bite.addEllipse(QPointF(x, rect.center().y()), notch, notch)
-        outer = outer.subtracted(bite)
-    return outer
-
-
-def scallop_path(left, right, top, depth, count):
-    """A row of downward scallops hanging from `top`, closed along the top edge."""
-    path = QPainterPath(QPointF(left, top))
-    width = (right - left) / max(1, count)
-    for index in range(count):
-        x = left + index * width
-        path.quadTo(QPointF(x + width / 2, top + depth * 2), QPointF(x + width, top))
+def ribbon_path(rect, notch=14.0):
+    """A plaque with swallow-tail notched ends."""
+    path = QPainterPath(QPointF(rect.left(), rect.top()))
+    for x, y in ((rect.right(), rect.top()), (rect.right() - notch, rect.center().y()),
+                 (rect.right(), rect.bottom()), (rect.left(), rect.bottom()),
+                 (rect.left() + notch, rect.center().y())):
+        path.lineTo(x, y)
     path.closeSubpath()
     return path
 
 
-def draw_stripes(painter, rect, width, first=RED, second=CREAM, slant=0.0):
+def engraved_frame(painter, rect, color=GOLD, corner=10.0, inset=4.0):
+    """Thin double brass rule with engraved corner brackets and diamonds."""
     painter.save()
-    painter.setClipRect(rect)
-    x, index = rect.left() - abs(slant), 0
-    while x < rect.right() + abs(slant):
-        stripe = QPainterPath(QPointF(x, rect.top()))
-        stripe.lineTo(x + width, rect.top())
-        stripe.lineTo(x + width + slant, rect.bottom())
-        stripe.lineTo(x + slant, rect.bottom())
-        stripe.closeSubpath()
-        painter.fillPath(stripe, first if index % 2 == 0 else second)
-        x, index = x + width, index + 1
+    painter.setBrush(Qt.NoBrush)
+    painter.setPen(QPen(alpha(color, 220), 1.2))
+    painter.drawRect(rect)
+    painter.setPen(QPen(alpha(color, 110), 0.8))
+    painter.drawRect(rect.adjusted(inset, inset, -inset, -inset))
+    painter.setPen(QPen(GOLD_LIGHT, 1.6))
+    for x, y, sx, sy in ((rect.left(), rect.top(), 1, 1), (rect.right(), rect.top(), -1, 1),
+                         (rect.left(), rect.bottom(), 1, -1), (rect.right(), rect.bottom(), -1, -1)):
+        painter.drawLine(QPointF(x, y + sy * corner), QPointF(x, y))
+        painter.drawLine(QPointF(x, y), QPointF(x + sx * corner, y))
+        draw_diamond(painter, x + sx * inset, y + sy * inset, 2.4, GOLD_LIGHT)
     painter.restore()
 
 
-def perimeter_points(rect, spacing):
-    points = []
-    for start, end in ((rect.topLeft(), rect.topRight()), (rect.topRight(), rect.bottomRight()),
-                       (rect.bottomRight(), rect.bottomLeft()), (rect.bottomLeft(), rect.topLeft())):
-        length = math.hypot(end.x() - start.x(), end.y() - start.y())
-        steps = max(1, int(length // spacing))
-        for step in range(steps):
-            t = step / steps
-            points.append(QPointF(start.x() + (end.x() - start.x()) * t, start.y() + (end.y() - start.y()) * t))
-    return points
+def ornament_rule(painter, cx, y, half_width, color=GOLD):
+    """Line, diamond, line: the cabinet's engraved divider."""
+    painter.save()
+    painter.setPen(QPen(alpha(color, 150), 1))
+    painter.drawLine(QPointF(cx - half_width, y), QPointF(cx - 8, y))
+    painter.drawLine(QPointF(cx + 8, y), QPointF(cx + half_width, y))
+    draw_diamond(painter, cx, y, 3.5, color)
+    draw_diamond(painter, cx - half_width, y, 1.8, color)
+    draw_diamond(painter, cx + half_width, y, 1.8, color)
+    painter.restore()
 
 
-def draw_bulbs(painter, points, phase, radius=3.5, every=3, lit=GOLD, dim=QColor("#6B4A1F")):
-    """Marquee bulbs: every third bulb lit, chasing as `phase` advances."""
+def draw_bulbs(painter, points, phase, radius=2.4, every=4, lit=GOLD_LIGHT, dim=QColor("#4A3A26")):
+    """Restrained marquee bulbs: a slow chase of warm points, no big glow."""
     extent = radius * 3
     sprites = [_sprite(("bulb", radius, on, (lit if on else dim).rgba()), extent,
                        lambda p, e, on=on: _paint_bulb(p, e, radius, on, lit if on else dim)) for on in (False, True)]
@@ -215,72 +223,32 @@ def _paint_bulb(painter, extent, radius, on, color):
     painter.setPen(Qt.NoPen)
     if on:
         glow = QRadialGradient(center, extent)
-        glow.setColorAt(0, QColor(255, 220, 120, 150))
-        glow.setColorAt(1, QColor(255, 220, 120, 0))
+        glow.setColorAt(0, QColor(220, 193, 138, 110))
+        glow.setColorAt(1, QColor(220, 193, 138, 0))
         painter.setBrush(glow)
         painter.drawEllipse(center, extent, extent)
     painter.setBrush(color)
     painter.drawEllipse(center, radius, radius)
 
 
-def draw_pennants(painter, left, right, top, sag, count, colors=(RED, GOLD, BLUE, PINK, CREAM)):
-    """A sagging string of triangular carnival flags."""
-    painter.save()
-    painter.setRenderHint(QPainter.Antialiasing)
-    painter.setPen(QPen(INK, 1.4))
-    painter.setBrush(Qt.NoBrush)
-    rope = QPainterPath(QPointF(left, top))
-    rope.quadTo(QPointF((left + right) / 2, top + sag * 2), QPointF(right, top))
-    painter.drawPath(rope)
-    for index in range(count):
-        t = (index + 0.5) / count
-        x = left + (right - left) * t
-        y = top + sag * 4 * t * (1 - t)
-        flag = QPainterPath(QPointF(x - 9, y))
-        flag.lineTo(x + 9, y)
-        flag.lineTo(x, y + 20)
-        flag.closeSubpath()
-        painter.setBrush(colors[index % len(colors)])
-        painter.drawPath(flag)
-    painter.restore()
-
-
-def harlequin_backdrop(width, height):
-    """Plum harlequin diamonds with faint sparkles; cached by the caller per window size."""
+def wallpaper(width, height):
+    """Midnight damask: a faint diamond lattice, sparse star glints and a vignette. Cached per size."""
     pixmap = QPixmap(max(1, width), max(1, height))
-    pixmap.fill(PLUM)
+    pixmap.fill(MIDNIGHT)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing)
-    size = 46
-    for row in range(-1, height // (size // 2) + 2):
-        for col in range(-1, width // size + 2):
-            cx = col * size + (size / 2 if row % 2 else 0)
-            cy = row * size / 2
-            diamond = QPainterPath(QPointF(cx, cy - size / 2))
-            for px, py in ((cx + size / 2, cy), (cx, cy + size / 2), (cx - size / 2, cy)):
-                diamond.lineTo(px, py)
-            diamond.closeSubpath()
-            painter.fillPath(diamond, PLUM_LIGHT if row % 2 else QColor("#2C1A38"))
-    for index in range(width * height // 26000):
-        x = (index * 977) % max(1, width)
-        y = (index * 541) % max(1, height)
-        draw_star(painter, x, y, 3 + index % 4, QColor(255, 204, 51, 70))
-    painter.end()
-    return pixmap
-
-
-def paper_texture(width, height, base=CREAM):
-    """Retro paper: cream base with a soft vignette and speckles; cached by the caller per size."""
-    pixmap = QPixmap(max(1, width), max(1, height))
-    pixmap.fill(base)
-    painter = QPainter(pixmap)
-    vignette = QRadialGradient(QPointF(width / 2, height / 2), max(width, height) * 0.75)
-    vignette.setColorAt(0, QColor(255, 255, 255, 0))
-    vignette.setColorAt(1, QColor(160, 110, 40, 60))
+    painter.setPen(QPen(QColor(185, 154, 94, 11), 1))
+    size = 56
+    for offset in range(-height, width + height, size):
+        painter.drawLine(QPointF(offset, 0), QPointF(offset + height, height))
+        painter.drawLine(QPointF(offset, height), QPointF(offset + height, 0))
+    for index in range(width * height // 60000):
+        draw_star(painter, (index * 977) % max(1, width), (index * 541) % max(1, height), 2 + index % 3,
+                  QColor(220, 193, 138, 26))
+    vignette = QRadialGradient(QPointF(width / 2, height * 0.4), max(width, height) * 0.75)
+    vignette.setColorAt(0, QColor(48, 32, 57, 40))
+    vignette.setColorAt(1, QColor(0, 0, 0, 120))
     painter.fillRect(0, 0, width, height, vignette)
-    painter.setPen(QColor(120, 80, 30, 28))
-    for index in range(width * height // 180):
-        painter.drawPoint((index * 7919) % max(1, width), (index * 104729) % max(1, height))
     painter.end()
     return pixmap
 
@@ -308,7 +276,7 @@ class Layer:
 
 # Widgets -----------------------------------------------------------------
 class Backdrop(QWidget):
-    """Root widget: harlequin backdrop, cached so resizes are the only repaint cost."""
+    """Root widget: midnight damask wallpaper, cached so resizes are the only repaint cost."""
 
     def __init__(self):
         super().__init__()
@@ -316,23 +284,32 @@ class Backdrop(QWidget):
 
     def paintEvent(self, _event):
         if self._cache is None or self._cache.size() != self.size():
-            self._cache = harlequin_backdrop(self.width(), self.height())
+            self._cache = wallpaper(self.width(), self.height())
         painter = QPainter(self)
         painter.drawPixmap(0, 0, self._cache)
         painter.end()
 
 
 class TicketButton(QPushButton):
-    """A carnival-ticket button that tilts on hover and squashes when pressed."""
+    """A vintage admission ticket: dark cardstock, coloured border, a torn-off stub holding the shortcut.
 
-    STYLES = {"red": (RED, CREAM), "gold": (GOLD, INK), "blue": (BLUE, CREAM), "cream": (CREAM, INK),
-              "pink": (PINK, INK), "plum": (PLUM_LIGHT, CREAM)}
+    The label stays the button's text; `shortcut` and `caption` are printed decoration only.
+    """
 
-    def __init__(self, text, on_click, tip="", style="cream", height=40):
+    # style: (cardstock, border)
+    STYLES = {"crimson": (QColor("#2B0F16"), QColor("#8E3A46")), "parchment": (QColor("#28231B"), QColor("#8C7A55")),
+              "plum": (QColor("#21172B"), QColor("#6B4C7C")), "rose": (QColor("#28151E"), ROSE),
+              "emerald": (QColor("#13211B"), QColor("#4E7F69")), "gold": (QColor("#2A2214"), GOLD),
+              "charcoal": (CHARCOAL, QColor("#5C4C3C"))}
+
+    def __init__(self, text, on_click, tip="", style="parchment", height=34, shortcut="", caption=""):
         super().__init__(text)
         self._style, self._active, self._hover = style, False, False
-        self.setFocusPolicy(Qt.NoFocus)  # keys always reach the window shortcuts
+        self._shortcut, self._caption, self._layer = shortcut, caption, Layer()
+        # Tab reaches every ticket; letter keys still fall through to the window's shortcuts.
+        self.setFocusPolicy(Qt.TabFocus)
         self.setToolTip(tip)
+        self.setAccessibleName(f"{text} ({shortcut})" if shortcut else text)
         self.setCursor(Qt.PointingHandCursor)
         self.setFixedHeight(height)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
@@ -359,121 +336,215 @@ class TicketButton(QPushButton):
         super().leaveEvent(event)
 
     def paintEvent(self, _event):
-        background, foreground = self.STYLES["gold" if self._active else self._style]
-        if not self.isEnabled():
-            background, foreground = QColor("#5A4A60"), QColor("#B9ABBE")
+        state = (self.text(), self._style, self._active, self._hover and self.isEnabled(), self.isDown(),
+                 self.isEnabled(), self.hasFocus())
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        rect = QRectF(self.rect()).adjusted(4, 3, -5, -5)
-        painter.translate(rect.center())
-        if self.isDown():
-            painter.scale(0.96, 0.9)
-        elif self._hover and self.isEnabled():
-            painter.rotate(-1.5)
-        painter.translate(-rect.center())
-        shape = ticket_path(rect, notch=6)
-        painter.fillPath(shape.translated(2, 3), QColor(0, 0, 0, 100))
-        painter.fillPath(shape, background)
-        painter.setPen(QPen(INK, 1.6))
-        painter.drawPath(shape)
-        inner = rect.adjusted(9, 4, -9, -4)
-        painter.setPen(QPen(foreground, 1, Qt.DashLine))
-        painter.drawRoundedRect(inner, 3, 3)
-        painter.setPen(foreground)
-        face = font("serif", 15)
-        while QFontMetricsF(face).horizontalAdvance(self.text()) > inner.width() - 6 and face.pixelSize() > 10:
-            face.setPixelSize(face.pixelSize() - 1)
-        painter.setFont(face)
-        painter.drawText(inner, Qt.AlignCenter, self.text())
+        painter.drawPixmap(0, 0, self._layer.get(self, state, self._paint_ticket))
         painter.end()
 
+    def _paint_ticket(self, painter):
+        card, border = self.STYLES[self._style]
+        hover, down, enabled = self._hover and self.isEnabled(), self.isDown(), self.isEnabled()
+        rect = QRectF(self.rect()).adjusted(2, 2, -2, -3)
+        if down:
+            rect = rect.adjusted(1.5, 1.5, -1.5, -0.5)
+        elif hover:
+            rect = rect.translated(0, -1)
+        narrow = rect.width() < 200
+        stub = (24.0 if narrow else 34.0) if self._shortcut else 0.0
+        stub_x = rect.right() - stub if stub else None
+        shape = ticket_path(rect, 5.0, stub_x)
+        if not down:
+            painter.fillPath(shape.translated(0, 2), QColor(0, 0, 0, 110 if hover else 80))
+        top = card.lighter(135 if self._active else (122 if hover else 112))
+        gradient = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+        gradient.setColorAt(0, top)
+        gradient.setColorAt(1, card)
+        painter.fillPath(shape, gradient)
+        edge = GOLD_LIGHT if (self._active or hover) else border
+        if not enabled:
+            edge = alpha(border, 90)
+        painter.setPen(QPen(edge, 1.8 if self._active else 1.1))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPath(shape)
+        painter.setPen(QPen(alpha(edge, 70), 0.8))
+        painter.drawPath(ticket_path(rect.adjusted(3, 3, -3, -3), 3.5))
+        text_color = PARCHMENT if enabled else alpha(FADED, 150)
+        if stub:
+            painter.setPen(QPen(alpha(edge, 150), 1, Qt.DotLine))
+            painter.drawLine(QPointF(stub_x, rect.top() + 5), QPointF(stub_x, rect.bottom() - 5))
+            painter.setPen(GOLD_LIGHT if enabled else alpha(FADED, 150))
+            painter.setFont(font("serif", 11, bold=True))
+            painter.drawText(QRectF(stub_x, rect.top(), stub, rect.height()), Qt.AlignCenter, self._shortcut.upper())
+        if self._active:
+            # The punched hole of an admitted ticket.
+            painter.setPen(QPen(GOLD_LIGHT, 1.2))
+            painter.setBrush(MIDNIGHT)
+            painter.drawEllipse(QPointF(rect.left() + 9, rect.top() + 9), 3.2, 3.2)
+        pad = 5 if narrow else 8
+        label = QRectF(rect.left() + pad, rect.top(), rect.width() - stub - 2 * pad, rect.height())
+        text = self.text().upper()
+        if self._caption:
+            painter.setPen(alpha(GOLD, 220) if enabled else alpha(FADED, 140))
+            painter.setFont(font("mono", 9, spacing=1.0))
+            painter.drawText(QRectF(label.left(), rect.top() + 3, label.width(), 13), Qt.AlignCenter, self._caption)
+            # Narrow collectible tickets wrap their name; size to the longest word.
+            label = QRectF(label.left(), rect.top() + 15, label.width(), rect.height() - 17)
+            face = fit(font("serif", 11, bold=True, spacing=0.4), max(text.split(), key=len), label.width(), 7)
+            painter.setPen(text_color)
+            painter.setFont(face)
+            painter.drawText(label, Qt.AlignCenter | Qt.TextWordWrap, text)
+        else:
+            painter.setPen(text_color)
+            painter.setFont(fit(font("serif", 12, bold=True, spacing=0.0 if narrow else 0.6), text, label.width(), 7))
+            painter.drawText(label, Qt.AlignCenter, text)
+        if self.hasFocus():
+            painter.setPen(QPen(GOLD_LIGHT, 1, Qt.DashLine))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5))
 
-class PaperCard(QFrame):
-    """Cream poster card with a gold double border and a theatrical title plate."""
+
+class CabinetSection(QFrame):
+    """One compartment of the ringmaster's cabinet: dark panel, brass hairline, engraved title."""
+
+    HEADER = 50
 
     def __init__(self, title, subtitle=""):
         super().__init__()
         self._title, self._subtitle, self._layer = title, subtitle, Layer()
         self.body = QVBoxLayout(self)
-        self.body.setContentsMargins(18, 64 if subtitle else 50, 18, 16)
-        self.body.setSpacing(8)
+        self.body.setContentsMargins(12, self.HEADER + (14 if subtitle else 0), 12, 12)
+        self.body.setSpacing(5)
 
     def paintEvent(self, _event):
         painter = QPainter(self)
-        painter.drawPixmap(0, 0, self._layer.get(self, self._title, self._paint_card))
+        painter.drawPixmap(0, 0, self._layer.get(self, self._title, self._paint_panel))
         painter.end()
 
-    def _paint_card(self, painter):
-        rect = QRectF(self.rect()).adjusted(3, 3, -5, -6)
-        shape = QPainterPath()
-        shape.addRoundedRect(rect, 10, 10)
-        painter.fillPath(shape.translated(3, 4), QColor(0, 0, 0, 120))
-        painter.save()
-        painter.setClipPath(shape)
-        painter.drawPixmap(0, 0, paper_texture(self.width(), self.height()))
-        painter.restore()
-        painter.setPen(QPen(GOLD_DARK, 3))
-        painter.drawPath(shape)
-        painter.setPen(QPen(GOLD_DARK, 1))
-        painter.drawRoundedRect(rect.adjusted(6, 6, -6, -6), 6, 6)
-        for x, y in ((rect.left() + 6, rect.top() + 6), (rect.right() - 6, rect.top() + 6),
-                     (rect.left() + 6, rect.bottom() - 6), (rect.right() - 6, rect.bottom() - 6)):
-            draw_star(painter, x, y, 7, RED)
-        plate = QRectF(rect.left() + 20, rect.top() + 12, rect.width() - 40, 30)
-        outlined_text(painter, plate, self._title, font("display", 21), RED, INK, GOLD, stroke=2.2)
+    def _paint_panel(self, painter):
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        gradient = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+        gradient.setColorAt(0, QColor(30, 23, 29, 235))
+        gradient.setColorAt(1, QColor(20, 15, 19, 235))
+        painter.fillRect(rect, gradient)
+        engraved_frame(painter, rect, BRASS_DARK, corner=9, inset=3)
+        painter.setPen(GOLD_LIGHT)
+        painter.setFont(fit(font("serif", 17, bold=True, spacing=0.8), self._title, rect.width() - 30, 11))
+        painter.drawText(QRectF(rect.left(), rect.top() + 8, rect.width(), 26), Qt.AlignCenter, self._title)
+        ornament_rule(painter, rect.center().x(), rect.top() + 40, min(90.0, rect.width() / 3))
         if self._subtitle:
-            painter.setPen(BLUE)
-            painter.setFont(font("serif", 14))
-            painter.drawText(QRectF(rect.left() + 12, plate.bottom() + 1, rect.width() - 24, 18), Qt.AlignCenter,
+            painter.setPen(FADED)
+            face = font("body", 11)
+            face.setItalic(True)
+            painter.setFont(face)
+            painter.drawText(QRectF(rect.left() + 10, rect.top() + 45, rect.width() - 20, 18), Qt.AlignCenter,
                              self._subtitle)
 
 
+ZONES = ((0.25, "Blissfully Unaware"), (0.5, "Mild Yearning"), (0.75, "Suspiciously Close"),
+         (1.01, "Tragically Romantic"))
+ZONE_COLORS = (EMERALD, AMBER, ROSE, BLOOD)
+
+
+def zone_name(value):
+    """Theatrical name for a hug-timer fraction. Presentation only, not a measure of feeling."""
+    return next(name for limit, name in ZONES if value < limit)
+
+
 class LoveOMeter(QWidget):
-    """Carnival strength-tester: the fill is the backend's real hug-evidence progress (0..1)."""
+    """Brass pressure gauge: the needle is the backend's real hug-confirmation progress (0..1).
+
+    `set_value` stores the real value at once; `step` only eases the drawn needle toward it.
+    """
 
     def __init__(self):
         super().__init__()
-        self._value, self._label = 0.0, "N/A"
-        self.setFixedHeight(66)
+        self._value, self._label, self._shown = 0.0, "calm", 0.0
+        self._layer = Layer()
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setFixedHeight(132)
 
     def set_value(self, value, label):
         if (value, label) != (self._value, self._label):
             self._value, self._label = value, label
             self.update()
 
+    def step(self, animate):
+        target = max(0.0, min(1.0, self._value))
+        if abs(target - self._shown) < 0.002:
+            return
+        self._shown = self._shown + (target - self._shown) * 0.35 if animate else target
+        self.update()
+
+    def _geometry(self):
+        radius = max(30.0, min(self.width() / 2 - 40, self.height() - 46))
+        return QPointF(self.width() / 2, radius + 8), radius
+
     def paintEvent(self, _event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        tube = QRectF(44, 16, self.width() - 56, 22)
-        body = QPainterPath()
-        body.addRoundedRect(tube, 11, 11)
-        painter.fillPath(body, QColor("#F6DDB0"))
-        if self._value > 0:
-            fill = QRectF(tube.left(), tube.top(), tube.width() * min(1.0, self._value), tube.height())
-            gradient = QLinearGradient(tube.topLeft(), tube.topRight())
-            gradient.setColorAt(0, BLUE)
-            gradient.setColorAt(0.55, PINK)
-            gradient.setColorAt(1, RED)
-            clip = QPainterPath()
-            clip.addRect(fill)
-            painter.fillPath(body.intersected(clip), QBrush(gradient))
-        painter.setPen(QPen(INK, 2))
-        painter.setBrush(Qt.NoBrush)
-        painter.drawPath(body)
-        for tick in range(1, 10):
-            x = tube.left() + tube.width() * tick / 10
-            painter.drawLine(QPointF(x, tube.bottom() - 6), QPointF(x, tube.bottom()))
-        draw_broken_heart(painter, 20, 30, 30, 0.12 if self._value >= 1 else 0.0, RED if self._value else PINK)
-        painter.setPen(INK)
-        painter.setFont(font("body", 11))
-        labels = QRectF(tube.left(), tube.bottom() + 4, tube.width(), 20)
-        painter.drawText(labels, Qt.AlignLeft, "mild yearning")
-        painter.setFont(font("serif", 14))
-        painter.drawText(labels, Qt.AlignRight, self._label)
+        painter.drawPixmap(0, 0, self._layer.get(self, "gauge", self._paint_face))
+        center, radius = self._geometry()
+        angle = math.pi * (1 - self._shown)
+        tip = QPointF(center.x() + math.cos(angle) * radius * 0.78, center.y() - math.sin(angle) * radius * 0.78)
+        tail = QPointF(center.x() - math.cos(angle) * 9, center.y() + math.sin(angle) * 9)
+        painter.setPen(QPen(QColor(0, 0, 0, 120), 4, Qt.SolidLine, Qt.RoundCap))
+        painter.drawLine(tail + QPointF(1, 2), tip + QPointF(1, 2))
+        painter.setPen(QPen(GOLD_LIGHT, 2.2, Qt.SolidLine, Qt.RoundCap))
+        painter.drawLine(tail, tip)
+        hub = QRadialGradient(center - QPointF(2, 2), 9)
+        hub.setColorAt(0, GOLD_LIGHT)
+        hub.setColorAt(1, BRASS_DARK)
+        painter.setPen(QPen(INK, 1))
+        painter.setBrush(hub)
+        painter.drawEllipse(center, 6.5, 6.5)
+        engaged = self._label != "calm"
+        readout = f"{zone_name(self._value)}  ·  {self._label}" if engaged else "Blissfully Unaware  ·  calm"
+        painter.setPen(GOLD_LIGHT if engaged else FADED)
+        painter.setFont(fit(font("serif", 12, bold=True), readout, self.width() - 10, 9))
+        painter.drawText(QRectF(0, center.y() + 18, self.width(), 20), Qt.AlignCenter, readout)
         painter.end()
 
+    def _paint_face(self, painter):
+        center, radius = self._geometry()
+        outer = QRectF(center.x() - radius, center.y() - radius, radius * 2, radius * 2)
+        face = QPainterPath(center)
+        face.arcTo(outer, 0, 180)
+        face.closeSubpath()
+        shade = QRadialGradient(center, radius)
+        shade.setColorAt(0, QColor("#241A20"))
+        shade.setColorAt(1, QColor("#120D11"))
+        painter.fillPath(face, shade)
+        rim = QLinearGradient(outer.topLeft(), outer.bottomRight())
+        rim.setColorAt(0, GOLD_LIGHT)
+        rim.setColorAt(0.5, GOLD)
+        rim.setColorAt(1, BRASS_DARK)
+        painter.setPen(QPen(rim, 4.5, Qt.SolidLine, Qt.FlatCap))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawArc(outer, 0, 180 * 16)
+        painter.drawLine(QPointF(outer.left() - 2, center.y()), QPointF(outer.right() + 2, center.y()))
+        band = outer.adjusted(9, 9, -9, -9)
+        for index, color in enumerate(ZONE_COLORS):
+            painter.setPen(QPen(color, 7, Qt.SolidLine, Qt.FlatCap))
+            painter.drawArc(band, int((180 - 45 * (index + 1)) * 16) + 8, 45 * 16 - 16)
+        for tick in range(21):
+            angle = math.pi * tick / 20
+            major = tick % 5 == 0
+            r0, r1 = radius - 17, radius - (25 if major else 21)
+            painter.setPen(QPen(GOLD_LIGHT if major else alpha(GOLD, 150), 1.4 if major else 0.8))
+            painter.drawLine(QPointF(center.x() + math.cos(angle) * r0, center.y() - math.sin(angle) * r0),
+                             QPointF(center.x() + math.cos(angle) * r1, center.y() - math.sin(angle) * r1))
+        draw_broken_heart(painter, center.x(), center.y() - radius * 0.42, max(7.0, radius * 0.16), 0.1,
+                          alpha(BLOOD, 200))
+        painter.setPen(FADED)
+        painter.setFont(font("serif", 9, bold=True, spacing=0.8))
+        painter.drawText(QRectF(outer.left() - 40, center.y() - 13, 36, 14), Qt.AlignRight | Qt.AlignVCenter,
+                         "CALM")
+        painter.drawText(QRectF(outer.right() + 4, center.y() - 13, 40, 14), Qt.AlignLeft | Qt.AlignVCenter,
+                         "TRAGIC")
 
-def ink_label(text="", size=13, kind="body", color=INK, wrap=True):
+
+def ink_label(text="", size=13, kind="body", color=PARCHMENT, wrap=True):
     label = QLabel(text)
     label.setFont(font(kind, size))
     label.setStyleSheet(f"color: {color.name()}; background: transparent;")

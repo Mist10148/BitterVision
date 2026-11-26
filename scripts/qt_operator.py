@@ -1,4 +1,4 @@
-"""BitterVision's circus operator dashboard (PySide6). Presentation only.
+"""BitterVision's gothic circus operator dashboard (PySide6). Presentation only.
 
 The OpenCV pipeline runs unchanged in a worker thread; every state shown here comes from the
 latest bridge snapshot, and every control only sends the keys the OpenCV loop already handles.
@@ -6,46 +6,49 @@ latest bridge snapshot, and every control only sends the keys the OpenCV loop al
 Launch: python scripts/pose_diagnostic.py --operator --ui qt [--reconstruct] [--save-stills]
 """
 
+from collections import deque
 import threading
 import time
 
 import numpy as np
 from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import (QApplication, QComboBox, QGridLayout, QHBoxLayout, QMainWindow, QPlainTextEdit,
                                QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 try:
     from .operator_ui import PRESETS
     from .qt_bridge import ESC, OperatorBridge, tee_output
-    from .qt_circus import (BLUE, CREAM, GOLD, INK, PLUM, RED, Backdrop, LoveOMeter, PaperCard, TicketButton,
-                            font, ink_label, load_fonts, reduced_motion)
-    from .qt_stage import AlertBanner, MarqueeHeader, StageView, alert_message, safe_message
+    from .qt_circus import (AMBER, BLOOD, EMERALD, FADED, GOLD, GOLD_LIGHT, MIDNIGHT, PARCHMENT, Backdrop,
+                            CabinetSection, LoveOMeter, TicketButton, font, ink_label, load_fonts, reduced_motion)
+    from .qt_stage import AnnouncementPlaque, MarqueeHeader, StageView, TechFooter, announce
 except ImportError:
     from operator_ui import PRESETS
     from qt_bridge import ESC, OperatorBridge, tee_output
-    from qt_circus import (BLUE, CREAM, GOLD, INK, PLUM, RED, Backdrop, LoveOMeter, PaperCard, TicketButton,
-                           font, ink_label, load_fonts, reduced_motion)
-    from qt_stage import AlertBanner, MarqueeHeader, StageView, alert_message, safe_message
+    from qt_circus import (AMBER, BLOOD, EMERALD, FADED, GOLD, GOLD_LIGHT, MIDNIGHT, PARCHMENT, Backdrop,
+                           CabinetSection, LoveOMeter, TicketButton, font, ink_label, load_fonts, reduced_motion)
+    from qt_stage import AnnouncementPlaque, MarqueeHeader, StageView, TechFooter, announce
 
 REFRESH_MS = 33
 ANIMATION_MS = 90
+FPS_WINDOW_S = 2.0
 SHORTCUT_KEYS = set("drgqsci[]0123456")
-MUTED = QColor("#5A4A60")
 # Playful names for the three existing presets; values and order are unchanged (Low, Standard, High).
 SENSITIVITY_TITLES = {"Low": "Slightly Bitter", "Standard": "Chronically Single", "High": "Certified Hater"}
+SENSITIVITY_STYLES = ("emerald", "plum", "crimson")
 STYLE = """
 QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }
-QScrollBar:vertical { background: #24152E; width: 10px; }
-QScrollBar::handle:vertical { background: #FFCC33; border-radius: 5px; min-height: 30px; }
+QScrollBar:vertical { background: #100D10; width: 8px; }
+QScrollBar::handle:vertical { background: #6E5A33; border-radius: 4px; min-height: 30px; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
-QComboBox { background: #FFF0D2; color: #1A0F21; border: 2px solid #1A0F21; border-radius: 6px;
-            padding: 5px 8px; font-size: 14px; }
-QComboBox QAbstractItemView { background: #FFF0D2; color: #1A0F21; selection-background-color: #FFCC33; }
-QToolButton { border: none; color: #8E1B1B; padding: 2px 0; text-align: left; background: transparent; }
-QPlainTextEdit { background: #FBE6C2; border: 1px solid #B8860B; border-radius: 6px; color: #3A2347;
+QComboBox { background: #191419; color: #E5D5B5; border: 1px solid #6E5A33; padding: 4px 8px; font-size: 13px; }
+QComboBox:focus { border: 1px solid #DCC18A; }
+QComboBox QAbstractItemView { background: #191419; color: #E5D5B5; selection-background-color: #48151F; }
+QToolButton { border: none; color: #DCC18A; padding: 3px 0; text-align: left; background: transparent; }
+QToolButton:focus { color: #F1DDAE; text-decoration: underline; }
+QPlainTextEdit { background: #0E0B0E; border: 1px solid #3A2E22; color: #A79B89;
                  font-family: 'Cascadia Mono', 'Consolas', monospace; font-size: 11px; }
-QToolTip { background: #FFF0D2; color: #1A0F21; border: 2px solid #D62828; padding: 4px; }
+QToolTip { background: #191419; color: #E5D5B5; border: 1px solid #B99A5E; padding: 5px; }
 """
 
 
@@ -58,8 +61,15 @@ def _clock(seconds):
     return f"{seconds // 3600}:{seconds // 60 % 60:02d}:{seconds % 60:02d}"
 
 
+def presented_fps(times):
+    """Frames per second actually presented, from the display times of recent new snapshots."""
+    if len(times) < 2 or times[-1] - times[0] <= 0:
+        return None
+    return (len(times) - 1) / (times[-1] - times[0])
+
+
 class FeedView(QWidget):
-    """Plain aspect-correct image view for the secondary diagnostics and inspector windows."""
+    """Plain aspect-correct image view for the diagnostics window and the backstage reconstruction view."""
 
     def __init__(self):
         super().__init__()
@@ -78,7 +88,7 @@ class FeedView(QWidget):
     def paintEvent(self, _event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
-        painter.fillRect(self.rect(), PLUM)
+        painter.fillRect(self.rect(), MIDNIGHT)
         if self._image is not None:
             area = QRectF(self.rect())
             scale = min(area.width() / self._image.width(), area.height() / self._image.height())
@@ -89,7 +99,7 @@ class FeedView(QWidget):
 
 
 class ImageWindow(QWidget):
-    """Secondary window for the pipeline diagnostics (g) or the reconstruction inspector (i)."""
+    """Secondary window for the pipeline diagnostics, opened only by Backstage Pass (g)."""
 
     def __init__(self, title, on_close):
         super().__init__()
@@ -119,14 +129,15 @@ class ImageWindow(QWidget):
 
 
 class Collapsible(QWidget):
-    def __init__(self, title, content, expanded=False):
+    def __init__(self, title, content, expanded=False, size=13):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
         self.toggle = QToolButton(text=title, checkable=True, checked=expanded)
-        self.toggle.setFont(font("serif", 16))
+        self.toggle.setFont(font("serif", size, bold=True, spacing=0.8))
         self.toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self.toggle.setFocusPolicy(Qt.NoFocus)
+        self.toggle.setFocusPolicy(Qt.TabFocus)
         self.toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
         self.toggle.toggled.connect(self._toggled)
         layout.addWidget(self.toggle)
@@ -139,6 +150,19 @@ class Collapsible(QWidget):
         self.content.setVisible(expanded)
 
 
+def _column(*widgets, spacing=4):
+    holder = QWidget()
+    layout = QVBoxLayout(holder)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(spacing)
+    for widget in widgets:
+        if isinstance(widget, QWidget):
+            layout.addWidget(widget)
+        else:
+            layout.addLayout(widget)
+    return holder
+
+
 class OperatorWindow(QMainWindow):
     """Every displayed value comes from the latest bridge snapshot; controls only send the existing keys."""
 
@@ -148,27 +172,35 @@ class OperatorWindow(QMainWindow):
         self._version, self._log_marker, self._requested = -1, None, 1
         self._stopping, self._phase, self._calm = False, 0, reduced_motion()
         self._shown_snapshot, self._shown_note, self._dismissed_event = None, None, 0
+        self._presented, self._booth_open = deque(maxlen=90), True
         self.setWindowTitle(f"BitterVision - The Greatest Show of Emotional Self-Defense (camera {info['index']})")
         self.setStyleSheet(STYLE)
         root = Backdrop()
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
+        layout.setContentsMargins(14, 10, 14, 0)
+        layout.setSpacing(8)
         self.header = MarqueeHeader()
         self._build_header_buttons()
         layout.addWidget(self.header)
         body = QHBoxLayout()
-        body.setContentsMargins(0, 6, 0, 0)
-        body.setSpacing(0)
+        body.setSpacing(12)
         body.addWidget(self._build_stage(), 1)
         self.sidebar = self._build_sidebar()
         body.addWidget(self.sidebar)
         layout.addLayout(body, 1)
+        self.booth_button = TicketButton("Hide Booth", self.toggle_booth,
+                                         "Collapse the control booth to give the stage more room (F9)",
+                                         "charcoal", 24, "F9")
+        self.booth_button.setFixedWidth(150)
+        self.footer = TechFooter(self.booth_button)
+        layout.addWidget(self.footer)
         self.setCentralWidget(root)
         self.diagnostics = ImageWindow("Backstage Pass - pipeline diagnostics (g)", lambda: self._press("g"))
-        self.reconstruction = ImageWindow("Reconstruction inspector (i)", bridge.dismiss_reconstruction)
-        self.reconstruction.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.setMinimumSize(1180, 760)  # below this the marquee and the booth would overlap
+        self._apply_compact(False)
+        # Start with the stage focused so no ticket looks pre-selected; Tab still walks every control.
+        self.stage.setFocusPolicy(Qt.ClickFocus)
+        self.stage.setFocus()
+        self.setMinimumSize(1024, 640)
         self.resize(1500, 920)
         self._timer = QTimer(self, interval=REFRESH_MS, timeout=self._tick)
         self._timer.start()
@@ -178,11 +210,12 @@ class OperatorWindow(QMainWindow):
 
     # Layout --------------------------------------------------------------
     def _build_header_buttons(self):
-        self.calm_button = TicketButton("", self.toggle_calm, "Reduce or restore decorative animation", "plum", 38)
-        self.calm_button.setFixedWidth(178)
-        self.present_button = TicketButton("Showtime  F11", self.toggle_presentation,
-                                           "Fullscreen stage for live demos (F11)", "gold", 38)
-        self.present_button.setFixedWidth(170)
+        self.calm_button = TicketButton("", self.toggle_calm, "Reduce or restore decorative animation",
+                                        "plum", 36)
+        self.calm_button.setFixedWidth(170)
+        self.present_button = TicketButton("Showtime", self.toggle_presentation,
+                                           "Fullscreen stage for live demos (F11)", "gold", 36, "F11")
+        self.present_button.setFixedWidth(150)
         self.header.buttons.addWidget(self.calm_button)
         self.header.buttons.addWidget(self.present_button)
         self._label_calm()
@@ -190,14 +223,10 @@ class OperatorWindow(QMainWindow):
     def _build_stage(self):
         stage = QWidget()
         layout = QVBoxLayout(stage)
-        layout.setContentsMargins(10, 0, 10, 12)
+        layout.setContentsMargins(0, 0, 0, 8)
         layout.setSpacing(6)
-        self.banner = AlertBanner(self._dismiss_alert)
+        self.banner = AnnouncementPlaque(self._dismiss_alert)
         layout.addWidget(self.banner)
-        self.notes = ink_label("", 13, "body", CREAM)
-        self.notes.setContentsMargins(30, 0, 30, 0)
-        self.notes.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        layout.addWidget(self.notes)
         self.stage = StageView()
         layout.addWidget(self.stage, 1)
         return stage
@@ -205,117 +234,144 @@ class OperatorWindow(QMainWindow):
     def _build_sidebar(self):
         panel = QWidget()
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(8, 6, 16, 16)
-        layout.setSpacing(14)
-        for card in (self._booth_card(), self._sensitivity_card(), self._meter_card(), self._damage_card(),
-                     self._backstage_card()):
-            layout.addWidget(card)
+        layout.setContentsMargins(0, 0, 4, 8)
+        layout.setSpacing(8)
+        for section in (self._booth_section(), self._sensitivity_section(), self._meter_section(),
+                        self._backstage_section()):
+            layout.addWidget(section)
         layout.addStretch(1)
-        scroll = QScrollArea(widgetResizable=True, fixedWidth=420)
+        scroll = QScrollArea(widgetResizable=True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setWidget(panel)
+        scroll.setFixedWidth(360)
         return scroll
 
-    def _booth_card(self):
-        card = PaperCard("The Bitter Booth", "monitoring controls")
-        self.defense_button = TicketButton("Activate Singlehood Protection  d", lambda: self._press("d"),
-                                           "Toggle Single Defense Mode (d)", "red", 46)
-        card.body.addWidget(self.defense_button)
-        grid = QGridLayout()
-        grid.setSpacing(6)
-        grid.addWidget(TicketButton("Wipe the Slate  r", lambda: self._press("r"),
-                                    "Reset interaction and evidence; keeps settings (r)", "cream"), 0, 0)
-        self.debug_button = TicketButton("Backstage Pass  g", lambda: self._press("g"),
-                                         "Pipeline diagnostics window (g)", "blue")
-        grid.addWidget(self.debug_button, 0, 1)
-        self.still_button = TicketButton("Souvenir Photo  s", lambda: self._press("s"),
-                                         "Saves only with --save-stills and consent from everyone visible", "pink")
+    def _booth_section(self):
+        section = CabinetSection("The Bitter Booth", "Tools of emotional self-defense.")
+        self.defense_button = TicketButton("Abandon All Hope", lambda: self._press("d"),
+                                           "Turn Single Defense Mode on or off (d)", "crimson", 32, "D")
+        self.debug_button = TicketButton("Backstage Pass", lambda: self._press("g"),
+                                         "Open or close the pipeline diagnostics window (g)", "plum", 32, "G")
+        self.still_button = TicketButton("Souvenir Photo", lambda: self._press("s"),
+                                         "Save a still; only with --save-stills and consent from everyone visible (s)",
+                                         "rose", 32, "S")
         self.still_button.setEnabled(self._info["save_stills"])
-        grid.addWidget(self.still_button, 1, 0)
-        grid.addWidget(TicketButton("Abandon the Show  q", lambda: self._press("q"),
-                                    "Exit and release the camera (q / Esc)", "plum"), 1, 1)
+        tickets = [self.defense_button,
+                   TicketButton("Wipe the Slate", lambda: self._press("r"),
+                                "Reset interaction and hug evidence; keeps settings (r)", "parchment", 32, "R"),
+                   self.debug_button, self.still_button]
         if self._info["reconstruct"]:
-            grid.addWidget(TicketButton("Reopen Camera  c", lambda: self._press("c"), "Reopen the camera (c)",
-                                        "cream"), 2, 0)
-            grid.addWidget(TicketButton("Inspect  i", lambda: self._press("i"),
-                                        "Toggle reconstruction inspector (i)", "cream"), 2, 1)
-        card.body.addLayout(grid)
-        return card
+            tickets += [TicketButton("Reopen Camera", lambda: self._press("c"), "Reopen the camera (c)",
+                                     "parchment", 32, "C"),
+                        TicketButton("Inspect", lambda: self._press("i"),
+                                     "Toggle the reconstruction inspector (i)", "parchment", 32, "I")]
+        tickets.append(TicketButton("Abandon the Show", lambda: self._press("q"),
+                                    "Exit and release the camera (q / Esc)", "crimson", 32, "Q"))
+        self._booth_tickets, self._booth_grid, self._compact = tickets, QGridLayout(), None
+        self._booth_grid.setSpacing(5)
+        section.body.addLayout(self._booth_grid)
+        return section
 
-    def _sensitivity_card(self):
-        card = PaperCard("Ringmaster's Control Booth", "bitterness sensitivity  ·  [ / ]")
+    def _apply_compact(self, compact):
+        """Short windows: tickets pair up and the gauge shrinks so monitoring needs no scrolling."""
+        if compact == self._compact:
+            return
+        self._compact = compact
+        for index, ticket in enumerate(self._booth_tickets):
+            ticket.setFixedHeight(28 if compact else 32)
+            if not compact or index == 0:
+                self._booth_grid.addWidget(ticket, index, 0, 1, 2)
+            else:
+                self._booth_grid.addWidget(ticket, 1 + (index - 1) // 2, (index - 1) % 2)
+        self.meter.setFixedHeight(104 if compact else 132)
+
+    def _sensitivity_section(self):
+        section = CabinetSection("Bitterness Sensitivity", "Pick your admission  ·  [ and ] also work.")
         row = QHBoxLayout()
-        row.setSpacing(4)
+        row.setSpacing(5)
         self.sensitivity_buttons = []
         for position, preset in enumerate(PRESETS):
             button = TicketButton(SENSITIVITY_TITLES.get(preset.name, preset.name),
                                   lambda _=False, p=position: self._set_sensitivity(p),
                                   f"{preset.name} preset: torso <= {preset.proximity:.2f}, arm <= "
-                                  f"{preset.arm_distance:.2f} (uncalibrated)", "cream", 46)
+                                  f"{preset.arm_distance:.2f} mean torso lengths (uncalibrated)",
+                                  SENSITIVITY_STYLES[position % 3], 46, caption=f"No. 0{position + 1}")
             self.sensitivity_buttons.append(button)
             row.addWidget(button)
-        card.body.addLayout(row)
-        self.sensitivity_note = ink_label("", 12, "body", BLUE)
-        card.body.addWidget(self.sensitivity_note)
-        card.body.addWidget(ink_label("Rehearsal acts (test intervals)", 15, "serif", RED))
-        self.scenario_box = QComboBox(focusPolicy=Qt.NoFocus)
+        section.body.addLayout(row)
+        self.sensitivity_note = ink_label("", 11, "body", FADED)
+        section.body.addWidget(self.sensitivity_note)
+        return section
+
+    def _meter_section(self):
+        section = CabinetSection("The Love-O-Meter")
+        self.meter = LoveOMeter()
+        section.body.addWidget(self.meter)
+        section.body.addWidget(ink_label("Measures hug-confirmation progress, not anyone's feelings.",
+                                         11, "body", FADED))
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        self.damage_count = ink_label("0", 30, "display", BLOOD, wrap=False)
+        self.damage_count.setToolTip("Confirmed-hug events this session, counted once each from the backend")
+        row.addWidget(self.damage_count)
+        column = QVBoxLayout()
+        column.setSpacing(0)
+        column.addWidget(ink_label("romance jumpscares survived", 12, "serif", GOLD_LIGHT))
+        self.survival = ink_label("0:00:00", 12, "mono", PARCHMENT, wrap=False)
+        column.addWidget(self.survival)
+        row.addLayout(column, 1)
+        section.body.addLayout(row)
+        self.survival_caption = ink_label("since the show began", 10, "body", FADED)
+        section.body.addWidget(self.survival_caption)
+        return section
+
+    def _backstage_section(self):
+        section = CabinetSection("Backstage Access", "For the ringmaster's eyes only.")
+        self.notes = ink_label("", 11, "body", PARCHMENT)
+        self.damage_log = ink_label("No confirmed hugs yet. Your heart is intact.", 11, "body", FADED)
+        rehearsal = QVBoxLayout()
+        rehearsal.setSpacing(5)
+        self.scenario_box = QComboBox(focusPolicy=Qt.TabFocus)
         self.scenario_box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         for key, name, expected in self._info["scenarios"]:
             self.scenario_box.addItem(f"Act {chr(key)}  ·  {name}  ({expected} performers)", key)
-        card.body.addWidget(self.scenario_box)
+        rehearsal.addWidget(self.scenario_box)
         acts = QHBoxLayout()
-        acts.addWidget(TicketButton("Begin Act", self._start_scenario, "Mark the selected scenario (1-6)", "gold"))
-        acts.addWidget(TicketButton("End Act  0", lambda: self._press("0"), "Close the active interval (0)", "cream"))
-        card.body.addLayout(acts)
-        self.scenario_note = ink_label("", 12, "body", BLUE)
-        card.body.addWidget(self.scenario_note)
-        return card
-
-    def _meter_card(self):
-        card = PaperCard("The Love-O-Meter", "romance suspicion")
-        self.meter = LoveOMeter()
-        card.body.addWidget(self.meter)
-        card.body.addWidget(ink_label("How much of the hug-confirmation timer has run for the pair on stage. "
-                                      "Not a probability that anyone is in love.", 11, "body", MUTED))
-        return card
-
-    def _damage_card(self):
-        card = PaperCard("Hall of Emotional Damage", "this session's damage report")
-        row = QHBoxLayout()
-        self.damage_count = ink_label("0", 54, "display", RED, wrap=False)
-        row.addWidget(self.damage_count)
-        column = QVBoxLayout()
-        column.addWidget(ink_label("romance jumpscares survived", 14, "serif", INK))
-        self.survival = ink_label("0:00:00", 22, "serif", BLUE, wrap=False)
-        column.addWidget(self.survival)
-        self.survival_caption = ink_label("singlehood survival timer", 11, "body", MUTED)
-        column.addWidget(self.survival_caption)
-        row.addLayout(column, 1)
-        card.body.addLayout(row)
-        self.damage_log = ink_label("No confirmed hugs yet. Your heart is intact.", 12, "body", INK)
-        card.body.addWidget(self.damage_log)
-        return card
-
-    def _backstage_card(self):
-        card = PaperCard("Backstage Numbers", "real measurements only  ·  N/A until measured")
+        acts.setSpacing(5)
+        acts.addWidget(TicketButton("Begin Act", self._start_scenario, "Mark the selected test scenario (1-6)",
+                                    "gold", 30))
+        acts.addWidget(TicketButton("End Act", lambda: self._press("0"), "Close the active test interval (0)",
+                                    "parchment", 30, "0"))
+        rehearsal.addLayout(acts)
+        self.scenario_note = ink_label("", 11, "body", FADED)
+        rehearsal.addWidget(self.scenario_note)
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(4)
+        grid.setVerticalSpacing(3)
         self.stats = {}
         for row, name in enumerate(("Processed rate", "Read to display", "Confirm to cover", "Performers",
                                     "Landmark visibility", "Calibration", "Reconstruction")):
-            grid.addWidget(ink_label(name, 12, "body", MUTED), row, 0)
-            self.stats[name] = ink_label("N/A", 14, "serif", INK)
+            grid.addWidget(ink_label(name, 11, "body", FADED), row, 0)
+            self.stats[name] = ink_label("N/A", 11, "mono", PARCHMENT)
             grid.addWidget(self.stats[name], row, 1)
         grid.setColumnStretch(1, 1)
-        card.body.addLayout(grid)
-        self.advanced_text = ink_label("", 11, "body", INK)
+        self.advanced_text = ink_label("", 10, "mono", FADED)
         self.advanced_text.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        card.body.addWidget(Collapsible("Ringmaster's Fine Print", self.advanced_text))
+        self.reconstruction_view = FeedView()
+        self.reconstruction_view.setMinimumHeight(170)
+        self.reconstruction_note = ink_label("No reconstruction snapshot yet. Shown here, never in a pop-up.",
+                                             11, "body", FADED)
         self.log_view = QPlainTextEdit(readOnly=True, maximumBlockCount=500, minimumHeight=170)
-        self.log_view.setFocusPolicy(Qt.NoFocus)
-        card.body.addWidget(Collapsible("Ringmaster's Logbook", self.log_view))
-        return card
+        self.log_view.setFocusPolicy(Qt.TabFocus)
+        inner = _column(
+            Collapsible("Ringmaster's Notes", _column(self.notes, self.damage_log), True),
+            Collapsible("Rehearsal Acts", _column(rehearsal), True),
+            Collapsible("Backstage Numbers", _column(grid, self.advanced_text)),
+            Collapsible("Reconstruction", _column(self.reconstruction_note, self.reconstruction_view)),
+            Collapsible("Ringmaster's Logbook", self.log_view), spacing=6)
+        self.backstage = Collapsible("Open the Curtain", inner, False, 12)
+        section.body.addWidget(self.backstage)
+        return section
 
     # Actions -------------------------------------------------------------
     def _press(self, char_or_code):
@@ -332,7 +388,7 @@ class OperatorWindow(QMainWindow):
 
     def _dismiss_alert(self):
         self._dismissed_event = len(self._bridge.view().confirmations)
-        self._version = -1  # redraw the banner on the next tick
+        self._version = -1  # redraw the plaque on the next tick
 
     def _label_calm(self):
         self.calm_button.setText("Unleash the Circus" if self._calm else "Calm the Circus")
@@ -342,20 +398,33 @@ class OperatorWindow(QMainWindow):
         self._label_calm()
         self._animate()
 
+    def toggle_booth(self):
+        self._booth_open = not self._booth_open
+        self.sidebar.setVisible(self._booth_open and not self.isFullScreen())
+        self.booth_button.setText("Hide Booth" if self._booth_open else "Show Booth")
+
     def toggle_presentation(self):
         presenting = not self.isFullScreen()
-        self.sidebar.setVisible(not presenting)
+        self.sidebar.setVisible(self._booth_open and not presenting)
         if presenting:
             self.showFullScreen()
         else:
             self.showNormal()
-        self.present_button.setText("Leave Showtime  F11" if presenting else "Showtime  F11")
+        self.present_button.setText("Leave Showtime" if presenting else "Showtime")
+
+    def resizeEvent(self, event):
+        # The stage keeps ~72-78% of the width; the booth gets the rest within readable limits.
+        self.sidebar.setFixedWidth(max(300, min(400, int(self.width() * 0.25))))
+        self._apply_compact(self.height() < 900)
+        super().resizeEvent(event)
 
     def keyPressEvent(self, event):
         if event.isAutoRepeat():
             return
         if event.key() == Qt.Key_F11:
             self.toggle_presentation()
+        elif event.key() == Qt.Key_F9:
+            self.toggle_booth()
         elif event.key() == Qt.Key_Escape:
             # Esc still exits like the OpenCV view; in presentation it first leaves fullscreen.
             if self.isFullScreen():
@@ -372,11 +441,10 @@ class OperatorWindow(QMainWindow):
             # Ask the loop to stop; the window closes once it has released camera and model.
             self._bridge.closed.set()
             self._stopping = True
-            self.header.set_status("PACKING UP THE TENT", "releasing camera and model", GOLD)
+            self.header.set_status("PACKING UP THE TENT", "Releasing camera and model.", GOLD)
             event.ignore()
             return
         self.diagnostics.hide_from_code()
-        self.reconstruction.hide_from_code()
         super().closeEvent(event)
 
     # Refresh -------------------------------------------------------------
@@ -399,6 +467,8 @@ class OperatorWindow(QMainWindow):
         self._refresh_feeds(view, stale)
         self._refresh_damage(view)
         self._refresh_logs()
+        self._refresh_footer(view.snapshot, stale)
+        self.meter.step(not self._calm)
         if view.version == self._version:
             return
         self._version = view.version
@@ -411,11 +481,11 @@ class OperatorWindow(QMainWindow):
         snapshot = view.snapshot
         if not self._stopping:
             if stale:
-                self.header.set_status("INTERMISSION", "waiting for fresh frames", GOLD)
+                self.header.set_status("INTERMISSION", "Waiting for fresh frames.", AMBER)
             elif snapshot.defense_on:
-                self.header.set_status("PROTECTION ACTIVE", "ready to be bitter", RED)
+                self.header.set_status("PROTECTION ACTIVE", "The show is underway.", EMERALD.lighter(150))
             else:
-                self.header.set_status("PROTECTION OFF", "all hope abandoned", BLUE)
+                self.header.set_status("PROTECTION OFF", "All hope abandoned.", FADED)
         if snapshot is None:
             # Before the first processed frame the loop's own waiting screen carries the reason.
             self.stage.show_frames(view.fallback, None, "Waiting for fresh aligned perception"
@@ -423,49 +493,37 @@ class OperatorWindow(QMainWindow):
             return
         note = "No fresh frame - showing last processed" if stale else ""
         if snapshot is not self._shown_snapshot or note != self._shown_note:
+            if snapshot is not self._shown_snapshot:
+                self._presented.append(time.monotonic())
             self._shown_snapshot, self._shown_note = snapshot, note
             self.stage.show_frames(snapshot.original, snapshot.filtered, note,
                                    spotlight=snapshot.tone == "threat", live=not stale)
 
     def _refresh_banner(self, view):
-        s, events = view.snapshot, len(view.confirmations)
-        if s is None:
-            self.banner.set_state("waiting", "THE SHOW IS ABOUT TO BEGIN", "Waiting for the first processed frame...")
-            return
-        pair = f"performers {s.pair[0]} & {s.pair[1]}" if s.pair else "the pair on stage"
-        if s.tone == "threat" and events > self._dismissed_event:
-            self.banner.set_state("alert", alert_message(events),
-                                  f"Possible hug between {pair}. Not proof of a couple. Cover: {s.cover_status}.",
-                                  stamp=f"DAMAGE #{events}")
-        elif s.tone == "threat":
-            self.banner.set_state("uncertain", "WARNING DISMISSED", "The cover stays on and monitoring continues.")
-        elif s.tone == "candidate":
-            self.banner.set_state("candidate", "SUSPICIOUS PROXIMITY!",
-                                  f"{pair.capitalize()} under observation  ·  {s.progress:.0%} of the hug timer",
-                                  s.progress)
-        elif s.tone == "uncertain":
-            self.banner.set_state("uncertain", "THE RINGMASTER IS SQUINTING", s.status.capitalize())
-        elif s.tone == "disabled":
-            self.banner.set_state("disabled", "ALL HOPE ABANDONED",
-                                  "Singlehood protection is off. Press d or the booth button to resume.")
-        else:
-            self.banner.set_state("safe", "DIGNITY SECURED", safe_message(time.monotonic() - view.started_at))
+        events = len(view.confirmations)
+        kind, headline, detail = announce(view.snapshot, events, self._dismissed_event,
+                                          time.monotonic() - view.started_at)
+        s = view.snapshot
+        self.banner.set_state(kind, headline, detail, s.progress if kind == "candidate" else 0.0,
+                              f"DAMAGE No. {events}" if kind == "alert" else "")
 
     def _refresh_windows(self, view):
         if view.debug_image is not None and view.snapshot is not None and view.snapshot.debug:
             self.diagnostics.show_image(view.debug_image)
         elif self.diagnostics.isVisible():
             self.diagnostics.hide_from_code()
-        if view.reconstruction_image is not None:
-            self.reconstruction.show_image(view.reconstruction_image)
-        elif self.reconstruction.isVisible():
-            self.reconstruction.hide_from_code()
+        # Reconstruction snapshots stay backstage instead of opening a window over the show.
+        image = view.reconstruction_image
+        self.reconstruction_view.setVisible(image is not None)
+        self.reconstruction_view.show_frame(image)
+        self.reconstruction_note.setText("Latest reconstruction snapshot from the loop." if image is not None else
+                                         "No reconstruction snapshot yet. Shown here, never in a pop-up.")
 
     def _refresh_state(self, s, scenario):
-        self.notes.setText(f"Ringmaster's notes:  {s.status}  —  {s.reason}")
+        self.notes.setText(f"{s.status}\n{s.reason}")
         on = s.defense_on
-        self.defense_button.setText("Abandon All Hope  d" if on else "Activate Singlehood Protection  d")
-        self.defense_button.set_style("plum" if on else "red")
+        self.defense_button.setText("Abandon All Hope" if on else "Activate Singlehood Protection")
+        self.defense_button.set_style("crimson" if on else "emerald")
         self._requested = s.requested_index
         for position, button in enumerate(self.sensitivity_buttons):
             button.set_active(position == s.sensitivity_index)
@@ -499,9 +557,24 @@ class OperatorWindow(QMainWindow):
         identity = "trusted" if s.identity_trusted else "uncertain"
         self.advanced_text.setText(
             f"Frame {s.frame_id}  ·  pair {s.pair or 'none'}  ·  identity {identity}\n"
-            f"Interaction state: {s.interaction_state}  ·  cover: {s.cover_status}\n"
-            "Landmark visibility is MediaPipe's mean per-landmark value, not a tracking-confidence score.\n"
-            "Timing excludes sensor buffering and physical screen latency.")
+            f"Interaction: {s.interaction_state}  ·  cover: {s.cover_status}\n"
+            "Landmark visibility is MediaPipe's mean per-landmark value,\nnot a tracking-confidence score. "
+            "Timing excludes sensor\nbuffering and physical screen latency.")
+
+    def _refresh_footer(self, s, stale):
+        parts = [f"CAM {self._info['index']:02d}", self._info["model"].upper()]
+        fps = None if stale else presented_fps(
+            [t for t in self._presented if t >= time.monotonic() - FPS_WINDOW_S])
+        parts.append(f"PREVIEW {_fmt(fps, ' FPS')}")
+        if s is not None:
+            height, width = s.original.shape[:2]
+            parts.append(f"{width}x{height}")
+            parts.append(f"PROCESSED {_fmt(s.processed_rate, '/s')}")
+            parts.append(s.status.split(" - ")[0].split(" | ")[0])
+            parts.append("RECONSTRUCTION " + (s.reconstruction_state.upper() if s.reconstruction_state else "OFF"))
+        else:
+            parts.append("NO FRAME YET")
+        self.footer.set_text("  |  ".join(parts))
 
     def _refresh_damage(self, view):
         events = view.confirmations
@@ -512,7 +585,7 @@ class OperatorWindow(QMainWindow):
         if events:
             recent = list(enumerate(events, 1))[-4:][::-1]
             self.damage_log.setText("\n".join(
-                f"#{number}  ·  performers {pair[0]} & {pair[1]}  ·  {_clock(at - view.started_at)} into the show"
+                f"No. {number}  ·  performers {pair[0]} & {pair[1]}  ·  {_clock(at - view.started_at)} into the show"
                 for number, (at, pair) in recent))
 
     def _refresh_logs(self):

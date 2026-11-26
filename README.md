@@ -235,9 +235,29 @@ A PySide6 desktop dashboard can replace the OpenCV operator window. The OpenCV p
 
 It shows the original and filtered feeds side by side at their true aspect ratio, a compact status line, buttons for every control above (defense, reset, sensitivity, scenario intervals, consented stills, diagnostics, camera reopen with `--reconstruct`), telemetry cards, and collapsible advanced details and console log. All keyboard shortcuts work unchanged. **F11** toggles presentation mode (fullscreen feeds, sidebar hidden); in presentation mode **Esc** first leaves fullscreen, otherwise it exits as before. Telemetry cards show only values the backend measures and read `N/A` until samples exist. There is no per-person tracking-confidence score, so the Tracking card shows tracker statuses and the visibility card shows mean MediaPipe landmark visibility. Calibration always reads *Uncalibrated*. If no fresh processed frame arrives for one second, the feeds are labelled as showing the last processed frame. Without `--ui qt`, the OpenCV window is used exactly as before.
 
-The dashboard is styled as a circus: a marquee header with bulb lights, the feeds framed on a curtained stage, ticket-stub buttons, paper cards, and a Love-O-Meter for hug-confirmation progress. Labels are playful, but every button still names its key (for example *Activate Singlehood Protection d*, *Wipe the Slate r*, *Backstage Pass g*, *Souvenir Photo s*, *Reopen Camera c*, *Abandon the Show q*, *Begin Act* / *End Act 0*, *Showtime F11*), and each has a plain-language tooltip. The sensitivity presets are shown as *Slightly Bitter* (Low), *Chronically Single* (Standard), and *Certified Hater* (High). A confirmed hug raises an alert banner with a *DAMAGE #n* stamp and a **Dismiss** button; dismissing it only hides the banner, and monitoring continues. The damage counter and survival clock count backend confirmation events, each once. **Calm the Circus** turns off the decorative animation and **Unleash the Circus** turns it back on. It starts calm when Windows *Show animations* is off.
+The dashboard is styled as a gothic Victorian circus. An engraved BITTERVISION marquee sits between a status ticket and the **Calm the Circus** / **Showtime (F11)** tickets. Below it, an announcement plaque sits above a velvet-curtained proscenium where *Act I · The Original Reality* and *Act II · The BitterVision* play side by side. The feeds are never stretched, and no decoration is drawn over them.
 
-The bundled fonts in `assets/fonts` are [Rye](assets/fonts/OFL-Rye.txt) and [DM Serif Display](assets/fonts/OFL-DMSerifDisplay.txt). Both are under the SIL Open Font License 1.1, and the licence texts sit next to the `.ttf` files. If a font fails to load, the dashboard falls back to Impact or Georgia.
+The right-hand booth (about a quarter of the width) holds the action tickets, the sensitivity tickets, a brass Love-O-Meter gauge and a collapsible *Backstage Access* section. Each action ticket shows its key on a tear-off stub: *Abandon All Hope D*, *Wipe the Slate R*, *Backstage Pass G*, *Souvenir Photo S*, *Reopen Camera C*, *Inspect I* and *Abandon the Show Q*. Each also has a plain-language tooltip and can be reached with Tab.
+
+- **Sensitivity:** *Slightly Bitter* (Low), *Chronically Single* (Standard) and *Certified Hater* (High), with the real thresholds printed underneath.
+- **Love-O-Meter:** its needle shows the real hug-confirmation progress. The zone names (*Blissfully Unaware* … *Tragically Romantic*) are decoration only.
+- **Backstage Access:** rehearsal acts (*Begin Act* / *End Act 0*), backstage numbers, the reconstruction snapshot and the logbook. Reconstruction snapshots appear there instead of in a pop-up window. **F9** or **Hide Booth** collapses the booth to give the stage more room.
+- **Footer:** shows the camera, model, measured preview FPS (from frames actually presented, otherwise N/A), capture size, processed rate, tracking state and reconstruction state.
+
+Every plaque message comes from one mapping, `announce()` in `scripts/qt_stage.py`:
+
+| Backend state | Plaque headline |
+| --- | --- |
+| Normal | *DIGNITY SECURED* |
+| Candidate | *A SUSPICIOUS AFFAIR*, with a hug-timer bar |
+| A new, counted confirmation event | *ROMANCE DETECTED*, with a **Dismiss** button |
+| Confirmed hug, cover on | *REALITY HAS BEEN CORRECTED* |
+| Confirmed hug, cover failed | *THE CURTAIN IS STUCK* |
+| Tracking reports the participants lost | *THE PERFORMERS HAVE VANISHED* |
+
+Dismissing an alert only hides it; the cover and monitoring continue. The damage counter and survival clock count backend confirmation events, each once. **Calm the Circus** stops the decorative animation (bulbs, pulses, needle easing and the sub-second curtain reveal), and **Unleash the Circus** turns it back on. It starts calm when Windows *Show animations* is off. Windows shorter than 900 px switch the booth to a compact two-column layout.
+
+The fonts in `assets/fonts` are [Rye](assets/fonts/OFL-Rye.txt) for the wordmark and [Cinzel](assets/fonts/OFL-Cinzel.txt) for headings and tickets. Both are under the SIL Open Font License 1.1, and the licence texts sit next to the `.ttf` files. Body text uses Segoe UI and figures use Cascadia Mono or Consolas. If a bundled font fails to load, the dashboard falls back to Georgia. All decoration (curtains, swags, frames, the gauge) is painted in code and cached per window size, so there are no image assets.
 
 **Task 2.5 coding complete; live operator validation, calibration, and human review pending.** See the [operator handoff](docs/TEST_REPORT.md) before claiming hardware performance or team-member usability.
 

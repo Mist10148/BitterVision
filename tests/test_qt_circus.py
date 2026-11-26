@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 import os
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
@@ -13,9 +14,9 @@ from scripts.interaction import ConfirmationEvent, InteractionState
 from scripts.operator_ui import OperatorControls, OperatorTiming
 from scripts.pose_diagnostic import SCENARIOS
 from scripts.qt_bridge import OperatorBridge
-from scripts.qt_circus import load_fonts
-from scripts.qt_operator import SENSITIVITY_TITLES, OperatorWindow
-from scripts.qt_stage import ALERT_MESSAGES, SAFE_MESSAGES, alert_message, safe_message
+from scripts.qt_circus import LoveOMeter, load_fonts
+from scripts.qt_operator import SENSITIVITY_TITLES, OperatorWindow, presented_fps
+from scripts.qt_stage import ALERT_MESSAGES, SAFE_MESSAGES, alert_message, announce, safe_message
 from tests.test_operator_ui import scene
 
 APP = QApplication.instance() or QApplication([])
@@ -54,6 +55,44 @@ class MessageDeckTest(unittest.TestCase):
         self.assertIn(safe_message(1000), SAFE_MESSAGES)
 
 
+def snap(tone, status="", cover_status="covering", progress=0.0):
+    return SimpleNamespace(tone=tone, status=status, cover_status=cover_status, progress=progress, pair=(1, 2))
+
+
+class AnnouncementTest(unittest.TestCase):
+    def test_every_state_maps_to_one_honest_announcement(self):
+        self.assertEqual(announce(None, 0, 0, 0)[0], "waiting")
+        self.assertEqual(announce(snap("idle"), 0, 0, 0)[:2], ("safe", "DIGNITY SECURED"))
+        self.assertEqual(announce(snap("candidate", progress=0.4), 0, 0, 0)[:2], ("candidate", "A SUSPICIOUS AFFAIR"))
+        self.assertEqual(announce(snap("disabled"), 0, 0, 0)[0], "disabled")
+        self.assertEqual(announce(snap("threat"), 2, 1, 0)[:2], ("alert", "ROMANCE DETECTED"))
+        self.assertEqual(announce(snap("threat"), 1, 1, 0)[0], "covered")
+        # A confirmed hug whose cover failed must not claim reality was corrected.
+        self.assertEqual(announce(snap("threat", cover_status="unavailable"), 1, 1, 0)[0], "exposed")
+
+    def test_performers_vanish_only_when_tracking_reports_them_lost(self):
+        lost = snap("uncertain", "TRACKING UNCERTAIN - participants lost; searching")
+        ambiguous = snap("uncertain", "TRACKING UNCERTAIN - identity ambiguous; no pair designated")
+        self.assertEqual(announce(lost, 0, 0, 0)[1], "THE PERFORMERS HAVE VANISHED")
+        self.assertEqual(announce(ambiguous, 0, 0, 0)[0], "uncertain")
+
+
+class GaugeAndRateTest(unittest.TestCase):
+    def test_preview_rate_is_measured_from_presented_frames(self):
+        self.assertIsNone(presented_fps([]))
+        self.assertIsNone(presented_fps([5.0]))
+        self.assertAlmostEqual(presented_fps([0.0, 0.5, 1.0]), 2.0)
+
+    def test_needle_eases_toward_the_real_value_and_snaps_when_calm(self):
+        meter = LoveOMeter()
+        meter.set_value(0.8, "80%")
+        self.assertEqual(meter._value, 0.8)  # the real value is stored at once
+        meter.step(True)
+        self.assertTrue(0 < meter._shown < 0.8)
+        meter.step(False)
+        self.assertEqual(meter._shown, 0.8)
+
+
 class WindowStateTest(unittest.TestCase):
     """Drive the real window with real snapshots; the worker is a stub so nothing runs."""
 
@@ -81,14 +120,30 @@ class WindowStateTest(unittest.TestCase):
                          "candidate")
         self.assertEqual(self.window.meter._value, 0.4)
         # Confirmed without a counted event (e.g. dashboard opened mid-hug) is never a fake jumpscare.
-        self.assertEqual(self.show(interaction), ("uncertain", "WARNING DISMISSED"))
+        self.assertEqual(self.show(interaction), ("covered", "REALITY HAS BEEN CORRECTED"))
         kind, headline = self.show(confirmation(interaction))
-        self.assertEqual((kind, headline), ("alert", alert_message(1)))
+        self.assertEqual((kind, headline), ("alert", "ROMANCE DETECTED"))
+        self.assertIn(alert_message(1), self.window.banner._detail)
         self.assertEqual(self.window.damage_count.text(), "1")
         self.assertTrue(self.window.banner.dismiss.isVisibleTo(self.window.banner))
         self.window._dismiss_alert()
-        self.assertEqual(self.show(interaction)[0], "uncertain")
+        self.assertEqual(self.show(interaction)[0], "covered")
         self.assertEqual(self.show(replace(interaction, state=InteractionState.IDLE))[0], "safe")
+
+    def test_footer_shows_real_runtime_facts_and_booth_collapses(self):
+        self.window._tick()
+        self.assertIn("NO FRAME YET", self.window.footer.info.text())
+        self.show(self.scene[2])
+        text = self.window.footer.info.text()
+        height, width = self.scene[0].shape[:2]
+        self.assertIn("CAM 00", text)
+        self.assertIn(f"{width}x{height}", text)
+        self.assertIn("PREVIEW N/A", text)  # one presented frame is not a rate; nothing is invented
+        self.window.show()
+        self.window.toggle_booth()
+        self.assertFalse(self.window.sidebar.isVisible())
+        self.window.toggle_booth()
+        self.assertTrue(self.window.sidebar.isVisible())
 
     def test_controls_send_existing_keys_and_reflect_backend_state(self):
         self.window.defense_button.click()
