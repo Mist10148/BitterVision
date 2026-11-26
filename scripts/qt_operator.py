@@ -1,204 +1,102 @@
-"""PySide6 operator dashboard. Presentation only: the OpenCV pipeline runs unchanged in a worker thread.
+"""BitterVision's circus operator dashboard (PySide6). Presentation only.
+
+The OpenCV pipeline runs unchanged in a worker thread; every state shown here comes from the
+latest bridge snapshot, and every control only sends the keys the OpenCV loop already handles.
 
 Launch: python scripts/pose_diagnostic.py --operator --ui qt [--reconstruct] [--save-stills]
 """
 
 import threading
+import time
 
 import numpy as np
 from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWindow,
-                               QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QToolButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtWidgets import (QApplication, QComboBox, QGridLayout, QHBoxLayout, QMainWindow, QPlainTextEdit,
+                               QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 try:
     from .operator_ui import PRESETS
     from .qt_bridge import ESC, OperatorBridge, tee_output
+    from .qt_circus import (BLUE, CREAM, GOLD, INK, PLUM, RED, Backdrop, LoveOMeter, PaperCard, TicketButton,
+                            font, ink_label, load_fonts, reduced_motion)
+    from .qt_stage import AlertBanner, MarqueeHeader, StageView, alert_message, safe_message
 except ImportError:
     from operator_ui import PRESETS
     from qt_bridge import ESC, OperatorBridge, tee_output
+    from qt_circus import (BLUE, CREAM, GOLD, INK, PLUM, RED, Backdrop, LoveOMeter, PaperCard, TicketButton,
+                           font, ink_label, load_fonts, reduced_motion)
+    from qt_stage import AlertBanner, MarqueeHeader, StageView, alert_message, safe_message
 
 REFRESH_MS = 33
+ANIMATION_MS = 90
 SHORTCUT_KEYS = set("drgqsci[]0123456")
-TONES = {"idle": "#3fb950", "candidate": "#d29922", "threat": "#f85149", "uncertain": "#db6d28", "disabled": "#6e7681"}
+MUTED = QColor("#5A4A60")
+# Playful names for the three existing presets; values and order are unchanged (Low, Standard, High).
+SENSITIVITY_TITLES = {"Low": "Slightly Bitter", "Standard": "Chronically Single", "High": "Certified Hater"}
 STYLE = """
-* { font-family: 'Segoe UI', 'Inter', sans-serif; color: #e6e8ec; }
-QMainWindow, #root { background: #0f1115; }
-#header { background: #13161c; border-bottom: 1px solid #242933; }
-#brand { font-size: 19px; font-weight: 700; letter-spacing: 0.5px; }
-#subtitle, .muted { color: #8b93a1; font-size: 12px; }
-#sidebar { background: #13161c; border-left: 1px solid #242933; }
-QScrollArea { border: none; background: transparent; }
-#card { background: #171a21; border: 1px solid #262b35; border-radius: 8px; }
-#cardTitle { color: #8b93a1; font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; }
-#cardValue { font-size: 18px; font-weight: 600; }
-#cardHint { color: #6e7681; font-size: 11px; }
-#section { color: #8b93a1; font-size: 11px; font-weight: 600; letter-spacing: 0.8px; }
-#statusStrip { background: #171a21; border: 1px solid #262b35; border-radius: 8px; }
-#statusText { font-size: 14px; font-weight: 600; }
-#chip { border-radius: 10px; padding: 3px 10px; font-size: 11px; font-weight: 600; }
-QPushButton { background: #1e222b; border: 1px solid #2c323e; border-radius: 6px; padding: 6px 10px; }
-QPushButton:hover { background: #252a35; }
-QPushButton:pressed { background: #2c323e; }
-QPushButton:disabled { color: #59606c; border-color: #22262f; }
-QPushButton[active="true"] { background: #1f3a5f; border-color: #4c8dff; }
-QComboBox { background: #1e222b; border: 1px solid #2c323e; border-radius: 6px; padding: 5px 8px; }
-QToolButton { border: none; color: #8b93a1; font-weight: 600; padding: 4px 0; text-align: left; }
-QPlainTextEdit { background: #0f1115; border: 1px solid #262b35; border-radius: 6px;
-                 font-family: 'Cascadia Mono', 'Consolas', monospace; font-size: 11px; color: #aab2bf; }
-QProgressBar { background: #0f1115; border: 1px solid #2c323e; border-radius: 4px; height: 8px; }
-QProgressBar::chunk { background: #d29922; border-radius: 3px; }
+QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }
+QScrollBar:vertical { background: #24152E; width: 10px; }
+QScrollBar::handle:vertical { background: #FFCC33; border-radius: 5px; min-height: 30px; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
+QComboBox { background: #FFF0D2; color: #1A0F21; border: 2px solid #1A0F21; border-radius: 6px;
+            padding: 5px 8px; font-size: 14px; }
+QComboBox QAbstractItemView { background: #FFF0D2; color: #1A0F21; selection-background-color: #FFCC33; }
+QToolButton { border: none; color: #8E1B1B; padding: 2px 0; text-align: left; background: transparent; }
+QPlainTextEdit { background: #FBE6C2; border: 1px solid #B8860B; border-radius: 6px; color: #3A2347;
+                 font-family: 'Cascadia Mono', 'Consolas', monospace; font-size: 11px; }
+QToolTip { background: #FFF0D2; color: #1A0F21; border: 2px solid #D62828; padding: 4px; }
 """
-
-
-def _label(text="", name=None, parent_layout=None, shrink=False):
-    label = QLabel(text)
-    if shrink:
-        label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-    if name:
-        label.setObjectName(name)
-    if parent_layout is not None:
-        parent_layout.addWidget(label)
-    return label
-
-
-def _button(text, on_click, tip="", shrink=True):
-    button = QPushButton(text)
-    button.setFocusPolicy(Qt.NoFocus)  # keys always reach the window shortcuts
-    button.setToolTip(tip)
-    if shrink:  # sidebar grid buttons share the column width instead of widening the sidebar
-        button.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-    button.clicked.connect(on_click)
-    return button
-
-
-def _rgba(hex_color, alpha):
-    """QSS/QColor read 8-digit hex as #AARRGGBB, so translucency goes through rgba()."""
-    color = QColor(hex_color)
-    return f"rgba({color.red()}, {color.green()}, {color.blue()}, {alpha})"
-
-
-def _chip(label, text, color):
-    label.setText(text)
-    label.setStyleSheet(f"background: {_rgba(color, 0.14)}; color: {color}; border: 1px solid {_rgba(color, 0.45)};")
 
 
 def _fmt(value, unit, digits=1):
     return "N/A" if value is None else f"{value:.{digits}f}{unit}"
 
 
-class FeedView(QWidget):
-    """Aspect-correct camera feed in a rounded container; never stretches the frame."""
+def _clock(seconds):
+    seconds = max(0, int(seconds))
+    return f"{seconds // 3600}:{seconds // 60 % 60:02d}:{seconds % 60:02d}"
 
-    def __init__(self, title):
+
+class FeedView(QWidget):
+    """Plain aspect-correct image view for the secondary diagnostics and inspector windows."""
+
+    def __init__(self):
         super().__init__()
-        self._title, self._image, self._array, self._note = title, None, None, ""
-        self._accent = QColor("#262b35")
-        self.setMinimumSize(240, 180)
+        self._image, self._array = None, None
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
-    def show_frame(self, bgr, note="", accent=None):
-        if bgr is None:
-            self._array = self._image = None
+    def show_frame(self, bgr):
+        self._array = None if bgr is None else np.ascontiguousarray(bgr)
+        if self._array is None:
+            self._image = None
         else:
-            self._array = np.ascontiguousarray(bgr)
             height, width = self._array.shape[:2]
             self._image = QImage(self._array.data, width, height, self._array.strides[0], QImage.Format_BGR888)
-        self._note = note
-        self._accent = QColor(accent or "#262b35")
         self.update()
 
     def paintEvent(self, _event):
         painter = QPainter(self)
-        painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        # The rounded container hugs the aspect-fitted frame; 4:3 until the first frame arrives.
-        source_w, source_h = (self._image.width(), self._image.height()) if self._image is not None else (4, 3)
-        area = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        scale = min(area.width() / source_w, area.height() / source_h)
-        width, height = source_w * scale, source_h * scale
-        frame = QRectF(area.x() + (area.width() - width) / 2, area.y() + (area.height() - height) / 2, width, height)
-        path = QPainterPath()
-        path.addRoundedRect(frame, 10, 10)
-        painter.fillPath(path, QColor("#0b0d11"))
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter.fillRect(self.rect(), PLUM)
         if self._image is not None:
-            painter.save()
-            painter.setClipPath(path)
-            painter.drawImage(frame, self._image)
-            painter.restore()
-        else:
-            painter.setPen(QColor("#6e7681"))
-            painter.drawText(frame, Qt.AlignCenter, "Waiting for camera frames")
-        painter.setPen(QPen(self._accent, 2))
-        painter.drawPath(path)
-        if self._title:
-            self._draw_badge(painter, frame.x() + 10, frame.y() + 10, self._title, QColor(15, 17, 21, 200), "#e6e8ec")
-        if self._note:
-            self._draw_badge(painter, frame.x() + 10, frame.bottom() - 32, self._note, QColor(219, 109, 40, 225),
-                             "#0f1115")
+            area = QRectF(self.rect())
+            scale = min(area.width() / self._image.width(), area.height() / self._image.height())
+            width, height = self._image.width() * scale, self._image.height() * scale
+            painter.drawImage(QRectF((area.width() - width) / 2, (area.height() - height) / 2, width, height),
+                              self._image)
         painter.end()
-
-    @staticmethod
-    def _draw_badge(painter, x, y, text, background, foreground):
-        metrics = painter.fontMetrics()
-        rect = QRectF(x, y, metrics.horizontalAdvance(text) + 18, 22)
-        badge = QPainterPath()
-        badge.addRoundedRect(rect, 5, 5)
-        painter.fillPath(badge, background)
-        painter.setPen(QColor(foreground))
-        painter.drawText(rect, Qt.AlignCenter, text)
-
-
-class Card(QFrame):
-    def __init__(self, title):
-        super().__init__()
-        self.setObjectName("card")
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(2)
-        _label(title, "cardTitle", layout).setWordWrap(True)
-        self.value = _label("N/A", "cardValue", layout)
-        self.value.setWordWrap(True)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.hint = _label("", "cardHint", layout)
-        self.hint.setWordWrap(True)
-
-    def set(self, value, hint="", color=None):
-        self.value.setText(value)
-        self.value.setStyleSheet(f"color: {color};" if color else "")
-        self.hint.setText(hint)
-
-
-class Collapsible(QWidget):
-    def __init__(self, title, content, expanded=False):
-        super().__init__()
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        self.toggle = QToolButton(text=title, checkable=True, checked=expanded)
-        self.toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self.toggle.setFocusPolicy(Qt.NoFocus)
-        self.toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
-        self.toggle.toggled.connect(self._toggled)
-        layout.addWidget(self.toggle)
-        layout.addWidget(content)
-        self.content = content
-        content.setVisible(expanded)
-
-    def _toggled(self, expanded):
-        self.toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
-        self.content.setVisible(expanded)
 
 
 class ImageWindow(QWidget):
-    """Secondary window for the pipeline diagnostics or a reconstruction snapshot."""
+    """Secondary window for the pipeline diagnostics (g) or the reconstruction inspector (i)."""
 
     def __init__(self, title, on_close):
         super().__init__()
         self.setWindowTitle(title)
-        self.setStyleSheet("background: #0f1115;")
-        self.view = FeedView("")  # the window title already names it
+        self.view = FeedView()
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.view)
         self.resize(960, 620)
         self._on_close = on_close
@@ -220,6 +118,27 @@ class ImageWindow(QWidget):
         super().closeEvent(event)
 
 
+class Collapsible(QWidget):
+    def __init__(self, title, content, expanded=False):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.toggle = QToolButton(text=title, checkable=True, checked=expanded)
+        self.toggle.setFont(font("serif", 16))
+        self.toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.toggle.setFocusPolicy(Qt.NoFocus)
+        self.toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
+        self.toggle.toggled.connect(self._toggled)
+        layout.addWidget(self.toggle)
+        layout.addWidget(content)
+        self.content = content
+        content.setVisible(expanded)
+
+    def _toggled(self, expanded):
+        self.toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
+        self.content.setVisible(expanded)
+
+
 class OperatorWindow(QMainWindow):
     """Every displayed value comes from the latest bridge snapshot; controls only send the existing keys."""
 
@@ -227,142 +146,176 @@ class OperatorWindow(QMainWindow):
         super().__init__()
         self._bridge, self._worker, self._info = bridge, worker, info
         self._version, self._log_marker, self._requested = -1, None, 1
-        self._stopping = False
-        self._shown_snapshot, self._shown_note = None, None
-        self.setWindowTitle(f"BitterVision operator - camera {info['index']}")
+        self._stopping, self._phase, self._calm = False, 0, reduced_motion()
+        self._shown_snapshot, self._shown_note, self._dismissed_event = None, None, 0
+        self.setWindowTitle(f"BitterVision - The Greatest Show of Emotional Self-Defense (camera {info['index']})")
         self.setStyleSheet(STYLE)
-        root = QWidget(objectName="root")
+        root = Backdrop()
         layout = QVBoxLayout(root)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        layout.addWidget(self._build_header())
+        self.header = MarqueeHeader()
+        self._build_header_buttons()
+        layout.addWidget(self.header)
         body = QHBoxLayout()
-        body.setContentsMargins(0, 0, 0, 0)
+        body.setContentsMargins(0, 6, 0, 0)
         body.setSpacing(0)
         body.addWidget(self._build_stage(), 1)
         self.sidebar = self._build_sidebar()
         body.addWidget(self.sidebar)
         layout.addLayout(body, 1)
         self.setCentralWidget(root)
-        self.diagnostics = ImageWindow("Pipeline diagnostics - g", lambda: self._press("g"))
-        self.reconstruction = ImageWindow("Reconstruction snapshot", bridge.dismiss_reconstruction)
+        self.diagnostics = ImageWindow("Backstage Pass - pipeline diagnostics (g)", lambda: self._press("g"))
+        self.reconstruction = ImageWindow("Reconstruction inspector (i)", bridge.dismiss_reconstruction)
         self.reconstruction.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.resize(1440, 860)
+        self.setMinimumSize(1180, 760)  # below this the marquee and the booth would overlap
+        self.resize(1500, 920)
         self._timer = QTimer(self, interval=REFRESH_MS, timeout=self._tick)
         self._timer.start()
+        # One slow timer drives every decoration; the vision loop never waits on it.
+        self._animation = QTimer(self, interval=ANIMATION_MS, timeout=self._animate)
+        self._animation.start()
 
     # Layout --------------------------------------------------------------
-    def _build_header(self):
-        header = QFrame(objectName="header")
-        row = QHBoxLayout(header)
-        row.setContentsMargins(20, 12, 20, 12)
-        titles = QVBoxLayout()
-        titles.setSpacing(0)
-        _label("BitterVision", "brand", titles)
-        _label(f"Operator console  ·  camera {self._info['index']}  ·  pose model {self._info['model']}", "subtitle", titles)
-        row.addLayout(titles)
-        row.addStretch(1)
-        self.defense_chip = _label("", "chip", row)
-        self.system_chip = _label("", "chip", row)
-        self.present_button = _button("Presentation  F11", self.toggle_presentation, "Fullscreen feeds for live demos",
-                                      shrink=False)
-        row.addWidget(self.present_button)
-        return header
+    def _build_header_buttons(self):
+        self.calm_button = TicketButton("", self.toggle_calm, "Reduce or restore decorative animation", "plum", 38)
+        self.calm_button.setFixedWidth(178)
+        self.present_button = TicketButton("Showtime  F11", self.toggle_presentation,
+                                           "Fullscreen stage for live demos (F11)", "gold", 38)
+        self.present_button.setFixedWidth(170)
+        self.header.buttons.addWidget(self.calm_button)
+        self.header.buttons.addWidget(self.present_button)
+        self._label_calm()
 
     def _build_stage(self):
         stage = QWidget()
         layout = QVBoxLayout(stage)
-        layout.setContentsMargins(20, 16, 20, 20)
-        layout.setSpacing(12)
-        strip = QFrame(objectName="statusStrip")
-        row = QHBoxLayout(strip)
-        row.setContentsMargins(14, 10, 14, 10)
-        self.status_dot = _label("●", None, row)
-        self.status_text = _label("Starting pipeline", "statusText", row, shrink=True)
-        row.setStretch(1, 3)
-        self.progress = QProgressBar(textVisible=False, maximum=100, fixedWidth=180)
-        row.addWidget(self.progress)
-        self.reason_text = _label("", "cardHint", row, shrink=True)
-        row.setStretch(3, 2)
-        layout.addWidget(strip)
-        feeds = QHBoxLayout()
-        feeds.setSpacing(14)
-        self.original_view, self.filtered_view = FeedView("ORIGINAL"), FeedView("FILTERED")
-        feeds.addWidget(self.original_view)
-        feeds.addWidget(self.filtered_view)
-        layout.addLayout(feeds, 1)
+        layout.setContentsMargins(10, 0, 10, 12)
+        layout.setSpacing(6)
+        self.banner = AlertBanner(self._dismiss_alert)
+        layout.addWidget(self.banner)
+        self.notes = ink_label("", 13, "body", CREAM)
+        self.notes.setContentsMargins(30, 0, 30, 0)
+        self.notes.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        layout.addWidget(self.notes)
+        self.stage = StageView()
+        layout.addWidget(self.stage, 1)
         return stage
 
     def _build_sidebar(self):
         panel = QWidget()
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(10)
-        _label("CONTROLS", "section", layout)
-        layout.addLayout(self._build_controls())
-        _label("TELEMETRY", "section", layout)
-        layout.addLayout(self._build_cards())
-        self.advanced_text = _label("", "cardHint")
-        self.advanced_text.setWordWrap(True)
-        self.advanced_text.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        layout.addWidget(Collapsible("Advanced settings", self.advanced_text))
-        self.log_view = QPlainTextEdit(readOnly=True, maximumBlockCount=500, minimumHeight=160)
-        self.log_view.setFocusPolicy(Qt.NoFocus)
-        layout.addWidget(Collapsible("Diagnostic log", self.log_view))
+        layout.setContentsMargins(8, 6, 16, 16)
+        layout.setSpacing(14)
+        for card in (self._booth_card(), self._sensitivity_card(), self._meter_card(), self._damage_card(),
+                     self._backstage_card()):
+            layout.addWidget(card)
         layout.addStretch(1)
-        scroll = QScrollArea(widgetResizable=True, objectName="sidebar", fixedWidth=380)
+        scroll = QScrollArea(widgetResizable=True, fixedWidth=420)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        for label in panel.findChildren(QLabel):
-            label.setWordWrap(True)
         scroll.setWidget(panel)
-        panel.setObjectName("sidebar")
         return scroll
 
-    def _build_controls(self):
+    def _booth_card(self):
+        card = PaperCard("The Bitter Booth", "monitoring controls")
+        self.defense_button = TicketButton("Activate Singlehood Protection  d", lambda: self._press("d"),
+                                           "Toggle Single Defense Mode (d)", "red", 46)
+        card.body.addWidget(self.defense_button)
         grid = QGridLayout()
-        grid.setSpacing(8)
-        self.defense_button = _button("Defense", lambda: self._press("d"), "Toggle Single Defense Mode (d)")
-        grid.addWidget(self.defense_button, 0, 0)
-        grid.addWidget(_button("Reset  r", lambda: self._press("r"), "Reset interaction/evidence; keeps settings (r)"), 0, 1)
+        grid.setSpacing(6)
+        grid.addWidget(TicketButton("Wipe the Slate  r", lambda: self._press("r"),
+                                    "Reset interaction and evidence; keeps settings (r)", "cream"), 0, 0)
+        self.debug_button = TicketButton("Backstage Pass  g", lambda: self._press("g"),
+                                         "Pipeline diagnostics window (g)", "blue")
+        grid.addWidget(self.debug_button, 0, 1)
+        self.still_button = TicketButton("Souvenir Photo  s", lambda: self._press("s"),
+                                         "Saves only with --save-stills and consent from everyone visible", "pink")
+        self.still_button.setEnabled(self._info["save_stills"])
+        grid.addWidget(self.still_button, 1, 0)
+        grid.addWidget(TicketButton("Abandon the Show  q", lambda: self._press("q"),
+                                    "Exit and release the camera (q / Esc)", "plum"), 1, 1)
+        if self._info["reconstruct"]:
+            grid.addWidget(TicketButton("Reopen Camera  c", lambda: self._press("c"), "Reopen the camera (c)",
+                                        "cream"), 2, 0)
+            grid.addWidget(TicketButton("Inspect  i", lambda: self._press("i"),
+                                        "Toggle reconstruction inspector (i)", "cream"), 2, 1)
+        card.body.addLayout(grid)
+        return card
+
+    def _sensitivity_card(self):
+        card = PaperCard("Ringmaster's Control Booth", "bitterness sensitivity  ·  [ / ]")
+        row = QHBoxLayout()
+        row.setSpacing(4)
         self.sensitivity_buttons = []
-        sensitivity = QHBoxLayout()
-        sensitivity.setSpacing(4)
         for position, preset in enumerate(PRESETS):
-            button = _button(preset.name, lambda _=False, p=position: self._set_sensitivity(p), "Sensitivity ( [ / ] )")
+            button = TicketButton(SENSITIVITY_TITLES.get(preset.name, preset.name),
+                                  lambda _=False, p=position: self._set_sensitivity(p),
+                                  f"{preset.name} preset: torso <= {preset.proximity:.2f}, arm <= "
+                                  f"{preset.arm_distance:.2f} (uncalibrated)", "cream", 46)
             self.sensitivity_buttons.append(button)
-            sensitivity.addWidget(button)
-        grid.addLayout(sensitivity, 1, 0, 1, 2)
-        self.sensitivity_note = _label("", "cardHint")
-        grid.addWidget(self.sensitivity_note, 2, 0, 1, 2)
+            row.addWidget(button)
+        card.body.addLayout(row)
+        self.sensitivity_note = ink_label("", 12, "body", BLUE)
+        card.body.addWidget(self.sensitivity_note)
+        card.body.addWidget(ink_label("Rehearsal acts (test intervals)", 15, "serif", RED))
         self.scenario_box = QComboBox(focusPolicy=Qt.NoFocus)
         self.scenario_box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         for key, name, expected in self._info["scenarios"]:
-            self.scenario_box.addItem(f"{chr(key)}  ·  {name}  ({expected} people)", key)
-        grid.addWidget(self.scenario_box, 3, 0, 1, 2)
-        grid.addWidget(_button("Start interval", self._start_scenario, "Mark the selected scenario (1-6)"), 4, 0)
-        grid.addWidget(_button("End  0", lambda: self._press("0"), "Close the active interval (0)"), 4, 1)
-        self.scenario_note = _label("", "cardHint")
-        grid.addWidget(self.scenario_note, 5, 0, 1, 2)
-        self.still_button = _button("Capture still  s", lambda: self._press("s"),
-                                    "Saves only with --save-stills and consent from everyone visible")
-        self.still_button.setEnabled(self._info["save_stills"])
-        grid.addWidget(self.still_button, 6, 0)
-        self.debug_button = _button("Diagnostics  g", lambda: self._press("g"), "Pipeline diagnostics window (g)")
-        grid.addWidget(self.debug_button, 6, 1)
-        if self._info["reconstruct"]:
-            grid.addWidget(_button("Reopen camera  c", lambda: self._press("c"), "Reopen the camera (c)"), 7, 0)
-            grid.addWidget(_button("Inspect  i", lambda: self._press("i"), "Toggle reconstruction inspector (i)"), 7, 1)
-        return grid
+            self.scenario_box.addItem(f"Act {chr(key)}  ·  {name}  ({expected} performers)", key)
+        card.body.addWidget(self.scenario_box)
+        acts = QHBoxLayout()
+        acts.addWidget(TicketButton("Begin Act", self._start_scenario, "Mark the selected scenario (1-6)", "gold"))
+        acts.addWidget(TicketButton("End Act  0", lambda: self._press("0"), "Close the active interval (0)", "cream"))
+        card.body.addLayout(acts)
+        self.scenario_note = ink_label("", 12, "body", BLUE)
+        card.body.addWidget(self.scenario_note)
+        return card
 
-    def _build_cards(self):
+    def _meter_card(self):
+        card = PaperCard("The Love-O-Meter", "romance suspicion")
+        self.meter = LoveOMeter()
+        card.body.addWidget(self.meter)
+        card.body.addWidget(ink_label("How much of the hug-confirmation timer has run for the pair on stage. "
+                                      "Not a probability that anyone is in love.", 11, "body", MUTED))
+        return card
+
+    def _damage_card(self):
+        card = PaperCard("Hall of Emotional Damage", "this session's damage report")
+        row = QHBoxLayout()
+        self.damage_count = ink_label("0", 54, "display", RED, wrap=False)
+        row.addWidget(self.damage_count)
+        column = QVBoxLayout()
+        column.addWidget(ink_label("romance jumpscares survived", 14, "serif", INK))
+        self.survival = ink_label("0:00:00", 22, "serif", BLUE, wrap=False)
+        column.addWidget(self.survival)
+        self.survival_caption = ink_label("singlehood survival timer", 11, "body", MUTED)
+        column.addWidget(self.survival_caption)
+        row.addLayout(column, 1)
+        card.body.addLayout(row)
+        self.damage_log = ink_label("No confirmed hugs yet. Your heart is intact.", 12, "body", INK)
+        card.body.addWidget(self.damage_log)
+        return card
+
+    def _backstage_card(self):
+        card = PaperCard("Backstage Numbers", "real measurements only  ·  N/A until measured")
         grid = QGridLayout()
-        grid.setSpacing(8)
-        names = ("Processed rate", "Read to display", "Confirm to cover", "Tracking",
-                 "Landmark visibility", "Calibration", "Interaction", "Reconstruction")
-        self.cards = {name: Card(name) for name in names}
-        for position, name in enumerate(names):
-            grid.addWidget(self.cards[name], position // 2, position % 2)
-        return grid
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(4)
+        self.stats = {}
+        for row, name in enumerate(("Processed rate", "Read to display", "Confirm to cover", "Performers",
+                                    "Landmark visibility", "Calibration", "Reconstruction")):
+            grid.addWidget(ink_label(name, 12, "body", MUTED), row, 0)
+            self.stats[name] = ink_label("N/A", 14, "serif", INK)
+            grid.addWidget(self.stats[name], row, 1)
+        grid.setColumnStretch(1, 1)
+        card.body.addLayout(grid)
+        self.advanced_text = ink_label("", 11, "body", INK)
+        self.advanced_text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        card.body.addWidget(Collapsible("Ringmaster's Fine Print", self.advanced_text))
+        self.log_view = QPlainTextEdit(readOnly=True, maximumBlockCount=500, minimumHeight=170)
+        self.log_view.setFocusPolicy(Qt.NoFocus)
+        card.body.addWidget(Collapsible("Ringmaster's Logbook", self.log_view))
+        return card
 
     # Actions -------------------------------------------------------------
     def _press(self, char_or_code):
@@ -377,6 +330,18 @@ class OperatorWindow(QMainWindow):
     def _start_scenario(self):
         self._press(self.scenario_box.currentData())
 
+    def _dismiss_alert(self):
+        self._dismissed_event = len(self._bridge.view().confirmations)
+        self._version = -1  # redraw the banner on the next tick
+
+    def _label_calm(self):
+        self.calm_button.setText("Unleash the Circus" if self._calm else "Calm the Circus")
+
+    def toggle_calm(self):
+        self._calm = not self._calm
+        self._label_calm()
+        self._animate()
+
     def toggle_presentation(self):
         presenting = not self.isFullScreen()
         self.sidebar.setVisible(not presenting)
@@ -384,7 +349,7 @@ class OperatorWindow(QMainWindow):
             self.showFullScreen()
         else:
             self.showNormal()
-        self.present_button.setText("Exit presentation  F11" if presenting else "Presentation  F11")
+        self.present_button.setText("Leave Showtime  F11" if presenting else "Showtime  F11")
 
     def keyPressEvent(self, event):
         if event.isAutoRepeat():
@@ -407,7 +372,7 @@ class OperatorWindow(QMainWindow):
             # Ask the loop to stop; the window closes once it has released camera and model.
             self._bridge.closed.set()
             self._stopping = True
-            _chip(self.system_chip, "STOPPING", TONES["disabled"])
+            self.header.set_status("PACKING UP THE TENT", "releasing camera and model", GOLD)
             event.ignore()
             return
         self.diagnostics.hide_from_code()
@@ -415,37 +380,76 @@ class OperatorWindow(QMainWindow):
         super().closeEvent(event)
 
     # Refresh -------------------------------------------------------------
+    def _animate(self):
+        animate = not self._calm
+        if animate:
+            self._phase += 1
+        self.header.tick(self._phase, animate)
+        self.banner.tick(self._phase, animate)
+        self.stage.tick(self._phase, animate)
+
     def _tick(self):
         if not self._worker.is_alive():
             self._timer.stop()
+            self._animation.stop()
             self.close()
             return
         view = self._bridge.view()
         stale = self._bridge.is_stale(view.snapshot)
         self._refresh_feeds(view, stale)
+        self._refresh_damage(view)
         self._refresh_logs()
         if view.version == self._version:
             return
         self._version = view.version
         self._refresh_windows(view)
+        self._refresh_banner(view)
         if view.snapshot is not None:
             self._refresh_state(view.snapshot, view.scenario)
 
     def _refresh_feeds(self, view, stale):
         snapshot = view.snapshot
         if not self._stopping:
-            _chip(self.system_chip, "WAITING" if stale else "LIVE", TONES["candidate"] if stale else TONES["idle"])
+            if stale:
+                self.header.set_status("INTERMISSION", "waiting for fresh frames", GOLD)
+            elif snapshot.defense_on:
+                self.header.set_status("PROTECTION ACTIVE", "ready to be bitter", RED)
+            else:
+                self.header.set_status("PROTECTION OFF", "all hope abandoned", BLUE)
         if snapshot is None:
             # Before the first processed frame the loop's own waiting screen carries the reason.
-            note = "Waiting for fresh aligned perception" if view.fallback is not None else ""
-            self.original_view.show_frame(view.fallback, note)
-            self.filtered_view.show_frame(None)
+            self.stage.show_frames(view.fallback, None, "Waiting for fresh aligned perception"
+                                   if view.fallback is not None else "")
             return
         note = "No fresh frame - showing last processed" if stale else ""
         if snapshot is not self._shown_snapshot or note != self._shown_note:
             self._shown_snapshot, self._shown_note = snapshot, note
-            self.original_view.show_frame(snapshot.original, note)
-            self.filtered_view.show_frame(snapshot.filtered, note, TONES.get(snapshot.tone))
+            self.stage.show_frames(snapshot.original, snapshot.filtered, note,
+                                   spotlight=snapshot.tone == "threat", live=not stale)
+
+    def _refresh_banner(self, view):
+        s, events = view.snapshot, len(view.confirmations)
+        if s is None:
+            self.banner.set_state("waiting", "THE SHOW IS ABOUT TO BEGIN", "Waiting for the first processed frame...")
+            return
+        pair = f"performers {s.pair[0]} & {s.pair[1]}" if s.pair else "the pair on stage"
+        if s.tone == "threat" and events > self._dismissed_event:
+            self.banner.set_state("alert", alert_message(events),
+                                  f"Possible hug between {pair}. Not proof of a couple. Cover: {s.cover_status}.",
+                                  stamp=f"DAMAGE #{events}")
+        elif s.tone == "threat":
+            self.banner.set_state("uncertain", "WARNING DISMISSED", "The cover stays on and monitoring continues.")
+        elif s.tone == "candidate":
+            self.banner.set_state("candidate", "SUSPICIOUS PROXIMITY!",
+                                  f"{pair.capitalize()} under observation  ·  {s.progress:.0%} of the hug timer",
+                                  s.progress)
+        elif s.tone == "uncertain":
+            self.banner.set_state("uncertain", "THE RINGMASTER IS SQUINTING", s.status.capitalize())
+        elif s.tone == "disabled":
+            self.banner.set_state("disabled", "ALL HOPE ABANDONED",
+                                  "Singlehood protection is off. Press d or the booth button to resume.")
+        else:
+            self.banner.set_state("safe", "DIGNITY SECURED", safe_message(time.monotonic() - view.started_at))
 
     def _refresh_windows(self, view):
         if view.debug_image is not None and view.snapshot is not None and view.snapshot.debug:
@@ -458,49 +462,58 @@ class OperatorWindow(QMainWindow):
             self.reconstruction.hide_from_code()
 
     def _refresh_state(self, s, scenario):
-        self.status_dot.setStyleSheet(f"color: {TONES[s.tone]}; font-size: 14px;")
-        self.status_text.setText(s.status)
-        self.progress.setVisible(s.tone == "candidate")
-        self.progress.setValue(int(round(max(0.0, min(1.0, s.progress)) * 100)))
-        self.reason_text.setText(s.reason)
-        _chip(self.defense_chip, f"DEFENSE {'ON' if s.defense_on else 'OFF'}",
-              TONES["idle"] if s.defense_on else TONES["disabled"])
-        self.defense_button.setText(f"Defense {'ON' if s.defense_on else 'OFF'}  d")
-        _set_checked(self.defense_button, s.defense_on)
+        self.notes.setText(f"Ringmaster's notes:  {s.status}  —  {s.reason}")
+        on = s.defense_on
+        self.defense_button.setText("Abandon All Hope  d" if on else "Activate Singlehood Protection  d")
+        self.defense_button.set_style("plum" if on else "red")
         self._requested = s.requested_index
         for position, button in enumerate(self.sensitivity_buttons):
-            _set_checked(button, position == s.sensitivity_index)
+            button.set_active(position == s.sensitivity_index)
         pending = s.requested_index != s.sensitivity_index
-        self.sensitivity_note.setText(f"Applying {PRESETS[s.requested_index].name} on the next frame" if pending
-                                      else f"torso <= {s.torso_limit:.2f} · arm <= {s.arm_limit:.2f} mean torso lengths")
-        self.scenario_note.setText(f"Active interval: {scenario}" if scenario else "No active interval")
-        self.debug_button.setText(f"Diagnostics {'ON' if s.debug else 'OFF'}  g")
-        self._refresh_cards(s)
+        title = SENSITIVITY_TITLES.get(s.sensitivity_name, s.sensitivity_name)
+        self.sensitivity_note.setText(
+            f"Switching to {SENSITIVITY_TITLES.get(PRESETS[s.requested_index].name)} on the next frame..." if pending
+            else f"{title} ({s.sensitivity_name}): torso <= {s.torso_limit:.2f} · arm <= {s.arm_limit:.2f} "
+                 "mean torso lengths. Uncalibrated.")
+        self.scenario_note.setText(f"Now performing: {scenario}" if scenario else "No act in progress.")
+        self.debug_button.set_active(s.debug)
+        engaged = s.tone in ("candidate", "threat")
+        self.meter.set_value(s.progress if engaged else 0.0, f"{s.progress:.0%}" if engaged else "calm")
+        self._refresh_stats(s)
+
+    def _refresh_stats(self, s):
+        people = sum(count for _, count in s.track_counts)
+        breakdown = ", ".join(f"{count} {status}" for status, count in s.track_counts) or "none"
+        values = {
+            "Processed rate": _fmt(s.processed_rate, " frames/s"),
+            "Read to display": _fmt(s.read_to_submit_ms, " ms"),
+            "Confirm to cover": _fmt(s.confirmation_to_cover_ms, " ms"),
+            "Performers": f"{people} ({breakdown}; {s.lost_tracks} lost)",
+            "Landmark visibility": _fmt(s.mean_visibility, " mean", 2),
+            "Calibration": "Uncalibrated presets",
+            "Reconstruction": "Not connected" if s.reconstruction_state is None
+            else f"{s.reconstruction_state.title()}: {s.reconstruction_detail}",
+        }
+        for name, value in values.items():
+            self.stats[name].setText(value)
         identity = "trusted" if s.identity_trusted else "uncertain"
         self.advanced_text.setText(
             f"Frame {s.frame_id}  ·  pair {s.pair or 'none'}  ·  identity {identity}\n"
             f"Interaction state: {s.interaction_state}  ·  cover: {s.cover_status}\n"
-            f"Sensitivity {s.sensitivity_name}: torso <= {s.torso_limit:.2f}, arm <= {s.arm_limit:.2f}\n"
+            "Landmark visibility is MediaPipe's mean per-landmark value, not a tracking-confidence score.\n"
             "Timing excludes sensor buffering and physical screen latency.")
 
-    def _refresh_cards(self, s):
-        cards = self.cards
-        cards["Processed rate"].set(_fmt(s.processed_rate, " /s"), "distinct frames · rolling 2 s")
-        cards["Read to display"].set(_fmt(s.read_to_submit_ms, " ms"), "app read to display submit")
-        cards["Confirm to cover"].set(_fmt(s.confirmation_to_cover_ms, " ms"), "latest confirmation to first cover")
-        people = sum(count for _, count in s.track_counts)
-        breakdown = " · ".join(f"{count} {status}" for status, count in s.track_counts) or "no people"
-        uncertain = any(status in ("ambiguous", "unavailable") for status, _ in s.track_counts) or s.lost_tracks
-        cards["Tracking"].set(f"{people} people", f"{breakdown} · {s.lost_tracks} lost",
-                              TONES["uncertain"] if uncertain else None)
-        cards["Landmark visibility"].set(_fmt(s.mean_visibility, "", 2), "mean MediaPipe visibility, tracked people")
-        cards["Calibration"].set("Uncalibrated", "provisional presets; no measured accuracy", TONES["candidate"])
-        cards["Interaction"].set(s.interaction_state.title(), f"pair {s.pair}" if s.pair else "no active pair",
-                                 TONES[s.tone])
-        if s.reconstruction_state is None:
-            cards["Reconstruction"].set("Not connected", "start with --reconstruct")
-        else:
-            cards["Reconstruction"].set(s.reconstruction_state.title(), s.reconstruction_detail)
+    def _refresh_damage(self, view):
+        events = view.confirmations
+        self.damage_count.setText(str(len(events)))
+        since = events[-1][0] if events else view.started_at
+        self.survival.setText(_clock(time.monotonic() - since))
+        self.survival_caption.setText("since the last confirmed hug" if events else "since the show began")
+        if events:
+            recent = list(enumerate(events, 1))[-4:][::-1]
+            self.damage_log.setText("\n".join(
+                f"#{number}  ·  performers {pair[0]} & {pair[1]}  ·  {_clock(at - view.started_at)} into the show"
+                for number, (at, pair) in recent))
 
     def _refresh_logs(self):
         logs = self._bridge.logs
@@ -512,16 +525,11 @@ class OperatorWindow(QMainWindow):
             bar.setValue(bar.maximum())
 
 
-def _set_checked(button, checked):
-    button.setProperty("active", "true" if checked else "false")
-    button.style().unpolish(button)
-    button.style().polish(button)
-
-
 def run_qt_operator(run_diagnostic, cv2, mp, np_module, scenarios, index, model, save_stills, reconstruct,
                     **loop_kwargs):
     """Run the unchanged processing loop on a worker thread and the dashboard on this (UI) thread."""
     app = QApplication.instance() or QApplication([])
+    load_fonts()
     bridge = OperatorBridge(scenarios)
     restore = tee_output(bridge)
     result = []
