@@ -1221,3 +1221,66 @@ Limitations:
 | Whole-recording replay (High) | PASSED | Both hugs confirmed, 0 false confirmations. |
 | Hold through the deepest blend | FAILED | Hug 1 released at 19.8 s during a ≈5 s blend. |
 | Live webcam/operator trial | COULD-NOT-RUN | No consented participants or operator session available. |
+
+
+## November 26, 2026: inspector and recovery investigation
+
+The checkout started clean at 761ebb2. A local replay sampled every sixth frame from 53.0 to 69.9 s, using the 640 x 480 INTER_LINEAR resize of ORIGINAL frame[179:580, 74:608], BGR appearance input, source timestamps, Lite and Standard. On [60,69), output was one pose on 78 samples, two on 11 and zero on one; there were 10 eligible pair samples, zero passing pairs and seven proximity failures. Several detected torso centers fell on a face, neck or arm. Confirmations in this interval were zero. The original recorded run showed partial coverage at 18 s, lost/uncertain cover around 39–52 s, and two people tracked apart at 55–58 s. A candidate at 7 s and partial cover at 8 s while the participants appeared apart warrant a full false-trigger investigation. These are sampled observations, not a measured longest-loss duration.
+
+An experimental extra image-mode pass cropped around the last matched missing-partner location on the same original frames. It produced geometrically eligible candidate centers in 38 of 78 one-pose attempts, and no candidate or a duplicate in 40. Its extra pass took approximately 30.3 ms p50 and 52.7 ms p95 on this offline run. Some centers were near a neck; it was not integrated because reliable mask alignment, identity, duplicate and bystander validation and effect on confirmations were not established. No change to tracking, hug thresholds or retention was made.
+
+Snapshot inspection is now opt-in with i, updates a single open window and avoids rendering hidden snapshots; Qt requests non-activating display. Automated coverage includes normal hidden, open, multiple-completion, dismissed and explicitly reopened paths, plus Qt bridge dismissal. OpenCV focus behavior and the complete inspector lifecycle require a real desktop check.
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Automated suite | PASSED | `python -m unittest discover -s tests -v` completed successfully; focused inspector and Qt bridge tests also passed. |
+| Bounded November 26 replay baseline | PASSED | 90 samples, 10 eligible pair samples, no passing pairs; tracking code unchanged. |
+| Sustained-hug acquisition and retention | FAILED | No passing pair in [60,69); confirmed cover lost in the recorded first hug. No tracking fix was adopted. |
+| Early ordinary-action negative | FAILED | Recorded candidate and partial cover while participants appeared apart around 7–8 s; full onset/offset trace remains open. |
+| Hidden snapshot path | PASSED | Mocked normal operator path creates no snapshot and does not render one. |
+| Native OpenCV / Qt focus and full inspector lifecycle | COULD-NOT-RUN | No interactive camera/desktop trial. |
+| Camera timing, 15 updates/s and latency targets | COULD-NOT-RUN | Camera 0 unavailable through both DirectShow and Media Foundation. Recorded UI: 9.3 distinct updates/s and last-120 application-read-to-submit p95 192.57 ms; neither is a fresh measurement. |
+| November 24 regression replay | PASSED | Documented ORIGINAL crop, High preset, every sixth frame: confirmations at 17.0 and 43.3 s; first-hug cover 61/75 and second-hug cover 55/63, matching the earlier stabilization report. |
+| Consented webcam | COULD-NOT-RUN | Camera 0 unavailable; no fresh live trial. |
+
+Unmeasured: longest effect loss during actual contact, false-activation count, release after separation, automated popup count with multiple real completions, per-pass live cost, display cost, and cold/warm reconstruction. Preserve all related acceptance items open.
+
+
+### Follow-up: apparent scale and per-pass measurement
+
+On the unobstructed 5.0–7.0 s portion of the November 26 recording, using the ORIGINAL panel at the earlier window position, a candidate began at 6.0 s while the participants appeared apart. Their estimated torso lengths were approximately 264 and 110 pixels. A new provisional 2.2 apparent-scale limit for the raised-arm fallback prevents those samples from passing: passing samples change from several to zero, and the candidate no longer starts. This interval ends before the window moves; it is not a complete 6–10 s false-activation measurement. A real hug between people with a large apparent size difference may now be missed.
+
+With the same scale guard in an offline November 24 replay (documented original crop and High sensitivity), confirmation remained at 17.0 and 43.3 s and cover counts remained 61/75 and 55/63. On November 26 [60,69), the original 10 eligible samples still produced zero passing pairs and no confirmation. The guard does not fix acquisition or sustained retention. A 1.8 scale ratio guard and a raised-wrist threshold of 0.35 were rejected because the November 24 second hug deteriorated substantially.
+
+First- and second-pass inference times now appear separately in normal-run metrics as `perception_primary_ms` and `perception_second_ms`; the latter contains only frames where the second pass ran. On a local 53–70 s Lite replay of the November 26 crop, one run measured primary p50/p95 47.46/69.41 ms, second-pass 28.24/52.04 ms, and combined wrapper 74.81/103.89 ms. These are offline inference times, not camera-to-display latency. OpenCV thread-count comparisons did not show a meaningful speed gain. A 512-pixel inference trial reduced median wrapper time from about 72.5 to 71.4 ms but reduced eligible pairs from 10 to 2 in [60,69), so it was rejected. A location-guided crop produced some distinct-color candidates but also misplaced torso centers near heads; it was not integrated or counted as reliable acquisition.
+
+| Follow-up check | Result | Evidence |
+| --- | --- | --- |
+| Full automated suite | PASSED | 256 tests in 123.665 s, using the requested unittest discovery command. |
+| Early candidate, sampled unobstructed segment | PASSED | 5.0–7.0 s: new scale guard produced no passing pairs or candidate; the remainder of the event was not replayed. |
+| November 24 hug regression | PASSED | Confirmations 17.0 and 43.3 s; cover 61/75 and 55/63, equal to the recorded baseline. |
+| Sustained-hug acquisition and confirmed retention | FAILED | November 26 [60,69): 10 eligible pairs and zero passing pairs, unchanged; no new validated recovery method. |
+| Preview-rate improvement | FAILED | No quality-preserving speed improvement established; 512-pixel input loses pair detections. |
+| Fresh normal camera / live display | COULD-NOT-RUN | Camera 0 failed to open with both DirectShow and Media Foundation. |
+
+Per-pass timings exclude camera buffering, transfer to the worker, postprocessing and display. The 15 updates/s and end-to-end targets remain unverified, as do broad false-positive rates, departures, bystander crossings and performance with large participant size differences.
+
+
+### Follow-up: current-frame guided recovery and release
+
+`PoseEngine` now tries an aspect-preserving crop around a recently matched missing participant in place of the masked second pass when two recent, distinct clothing fingerprints and the current primary pose support the search. A new pose and mask must come from the current original image. Acceptance also checks both heads, torso geometry, the candidate position, color distinctiveness and duplicate-mask overlap. The cached location is only a search hint; it does not itself create an observation or confirmation. Three observed people clear the hints; scene changes and pipeline invalidation clear the recovery tracker. These heuristics are not reliable biometric identity and similar clothing, crossing bystanders, occlusion, lighting changes and partial masks remain open concerns.
+
+On the November 26 Standard replay beginning fresh at 53.0 s, the production pose engine and tracking pipeline confirmed IDs 1 and 2 at 60.3 s. On [60,69), eligible pairs rose from 10 to 79 and passing pairs from 0 to 76; an effect area was present on 87/90 samples, compared with none before. This does not prove complete concealment. After contact weakens, the locked interaction now ends after sustained weak contact following previously strong contact; the same weak evidence cannot immediately reconfirm. In this replay it ended at 70.7 s and remained off through 71.5 s, the last sampled time checked before the original panel was obscured. Before this release rule the effect persisted through 71.5 s. The separate unobstructed 5.0–7.0 s ordinary-action segment produced zero candidates, confirmations and effect samples. Replaying from 8.0 s initially exposed an incorrect confirmation at 10.4 s before contact; the final rule requires stronger outline contact for raised-arm-only evidence and moved first-hug confirmation to 13.7 s, after visible contact. From 12.0–24.0 s effect appeared on 103/120 samples; the first 17 samples occurred before confirmation.
+
+On the November 24 High-preset replay, confirmations occurred at 17.1 and 44.0 s, with effect on 54/75 and 48/63 samples in the two prior hug windows. The previous numbers were 61/75 and 55/63, so both hug windows regressed by seven samples. Both remain partial-effect measurements, not complete concealment.
+
+An alternating, identical-input comparison measured full `PoseEngine` p50/p95 64.42/91.27 ms with the previous masked path and 80.07/104.36 ms with guided recovery. This is offline inference plus adaptation and shadow tracking, not a live processed rate or sensor-to-display latency; the guided path is slower in this trial. It did not demonstrate the 15 updates/s target. Cold/warm reconstruction, bystander-crossing footage, one-person departure, OpenCV focus and a consented webcam run remain unverified. Camera 0 could not be opened from the agent environment.
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Full automated suite | PASSED | 265 tests in 111.418 s with the requested unittest discovery command. |
+| November 26 second-hug replay | PASSED | Same IDs 1/2 confirmed at 60.3 s; 79 eligible pairs and effect 87/90 in [60,69). |
+| Sampled separation | PASSED | Effect stopped at 70.7 s and stayed off to 71.5 s, before the ORIGINAL panel was covered. |
+| November 24 coverage regression | FAILED | First hug 54/75 vs previous 61/75; second 48/63 vs 55/63. |
+| Speed | FAILED | Offline guided engine p50 80.07 ms vs masked baseline 64.42 ms; no fresh camera measurement. |
+| Real bystander crossing, departure and live trial | COULD-NOT-RUN | No suitable live participant session or unobstructed labeled crossing was available. |

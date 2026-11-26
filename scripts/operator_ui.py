@@ -243,7 +243,7 @@ def _draw_footer(output, top, lines, controls, reconstruction):
         _put(output, line, (GUTTER, y), 0.48, color)
         y += 22
     output[CANVAS_HEIGHT - 36:] = BAR
-    camera_help = "  c camera  |" if reconstruction is not None else ""
+    camera_help = "  c camera  |  i inspect  |" if reconstruction is not None else ""
     keys = (f"d defense  |  r reset  |{camera_help}  [ / ] sensitivity  |  g details {'ON' if controls.debug else 'OFF'}"
             "  |  q / Esc exit  |  1-6 / 0 scenarios  |  s still (--save-stills)")
     _put(output, keys, (GUTTER, CANVAS_HEIGHT - 13), 0.48, MUTED)

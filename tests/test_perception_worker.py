@@ -21,6 +21,16 @@ class EchoEngine:
         return PerceptionFrame(source.metadata, ()), 1.0, time.perf_counter_ns()
 
 
+class TimedEngine:
+    def __call__(self, source):
+        return PerceptionFrame(source.metadata, ()), 12.0, time.perf_counter_ns(), (8.0, 3.0)
+
+
+class TokenEngine:
+    def __call__(self, source):
+        return PerceptionFrame(source.metadata, ()), float(source.reset_token), time.perf_counter_ns()
+
+
 class BlockedEngine(EchoEngine):
     def __init__(self, started, release):
         self.started, self.release = started, release
@@ -57,6 +67,21 @@ class PerceptionWorkerTest(unittest.TestCase):
         worker = PerceptionWorker(**kwargs)
         self.addCleanup(lambda: self.assertIsNone(worker.close()))
         return worker
+
+    def test_worker_transports_separate_detector_pass_timings(self):
+        worker = self.worker(engine_factory=TimedEngine)
+        worker.submit(request())
+        result = wait_result(worker)
+        self.assertIsNone(result.error)
+        self.assertEqual((result.primary_ms, result.second_ms), (8.0, 3.0))
+
+    def test_invalidation_advances_recovery_reset_token(self):
+        worker = self.worker(engine_factory=TokenEngine)
+        worker.submit(request())
+        self.assertEqual(wait_result(worker).inference_ms, 0)
+        worker.invalidate()
+        worker.submit(request(2))
+        self.assertEqual(wait_result(worker).inference_ms, 1)
 
     def test_source_ownership_and_ordering(self):
         source = request()

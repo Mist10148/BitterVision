@@ -55,6 +55,24 @@ class MachineTest(unittest.TestCase):
         self.assertEqual(len(events), 1)
         return result
 
+    def test_confirmed_pair_releases_after_sustained_weak_contact_and_does_not_reconfirm(self):
+        def sample(time, contact, raised):
+            self.sequence += 1
+            tracking = tracked(self.sequence, time)
+            base = evidence_for(tracking)
+            pair = replace(base.pairs[0], contact=CueEvidence('pass', contact, 'sample'), raised_only=raised)
+            return self.machine.update(tracking, replace(base, pairs=(pair,)), enabled=True)
+        for tick in range(16):
+            result = sample(tick / 10, .5, False)
+        self.assertEqual(result.state, InteractionState.CONFIRMED)
+        for tick in range(16, 23):
+            result = sample(tick / 10, .05, True)
+        self.assertEqual(result.state, InteractionState.IDLE)
+        for tick in range(23, 35):
+            result = sample(tick / 10, .05, True)
+            self.assertEqual(result.state, InteractionState.IDLE)
+        self.assertEqual(sample(3.5, .5, False).state, InteractionState.CANDIDATE)
+
     def test_initial_disabled_enabling_and_idle_selection(self):
         result = self.step(0, enabled=False)
         self.assertEqual(result.state, InteractionState.DISABLED)

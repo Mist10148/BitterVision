@@ -1,5 +1,6 @@
 """Bounded source-aligned perception in one spawned MediaPipe process."""
 
+from copy import copy
 from dataclasses import dataclass
 from functools import partial
 import math
@@ -23,10 +24,12 @@ class PerceptionRequest:
     metadata: FrameMetadata
     read_ns: int
     frame: np.ndarray
+    reset_token: int = 0
 
     def __post_init__(self):
         m = self.metadata
-        if (type(self.read_ns) is not int or self.read_ns / 1e9 != m.timestamp
+        if (type(self.reset_token) is not int or self.reset_token < 0
+                or type(self.read_ns) is not int or self.read_ns / 1e9 != m.timestamp
                 or not isinstance(self.frame, np.ndarray) or self.frame.dtype != np.uint8
                 or self.frame.shape != (m.height, m.width, 3)):
             raise ValueError("Perception request must own an aligned uint8 BGR source")
@@ -42,6 +45,8 @@ class PerceptionResult:
     inference_ms: float
     completed_ns: int
     error: str | None = None
+    primary_ms: float | None = None
+    second_ms: float | None = None
 
 
 class PoseEngine:
@@ -50,13 +55,20 @@ class PoseEngine:
         import mediapipe
         try:
             from .pose_diagnostic import _make_landmarker
+            from .partner_recovery import PartnerRecovery
         except ImportError:
             from pose_diagnostic import _make_landmarker
+            from partner_recovery import PartnerRecovery
         self.cv2, self.mp = cv2, mediapipe
         self.model = _make_landmarker(mediapipe, model_path)
+        self.recovery = PartnerRecovery()
+        self.recovery_token = 0
         self.previous_ms = None
 
     def __call__(self, request):
+        if request.reset_token != self.recovery_token:
+            self.recovery = type(self.recovery)()
+            self.recovery_token = request.reset_token
         rgb = np.ascontiguousarray(self.cv2.cvtColor(request.frame, self.cv2.COLOR_BGR2RGB))
         image = self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=rgb)
         timestamp_ms = request.read_ns // 1_000_000
@@ -64,9 +76,17 @@ class PoseEngine:
             timestamp_ms = max(timestamp_ms, self.previous_ms + 1)
         self.previous_ms = timestamp_ms
         started = time.perf_counter_ns()
-        result = self.model.detect_for_video(image, timestamp_ms)
+        # The hint selects a current-frame detector crop; it never supplies a held pose.
+        def recover(primary, detector):
+            attempted, recovered = self.recovery.recover(
+                primary, request.frame, request.metadata, detector, self.mp)
+            return attempted, recovered, self.recovery.last_detector_ms
+        result = self.model.detect_for_video(image, timestamp_ms, recovery=recover)
         elapsed_ms = (time.perf_counter_ns() - started) / 1e6
-        return adapt_result(request.metadata, result, request.frame), elapsed_ms, time.perf_counter_ns()
+        perception = adapt_result(request.metadata, result, request.frame)
+        self.recovery.observe(perception, allow_anchor=not getattr(self.model, 'last_guided', False))
+        return (perception, elapsed_ms, time.perf_counter_ns(),
+                (getattr(self.model, 'last_primary_ms', None), getattr(self.model, 'last_second_ms', None)))
 
     def close(self):
         self.model.close()
@@ -131,7 +151,11 @@ class PerceptionWorker:
             self._last_submitted = m
             self.submitted += 1
             self.replaced += self._pending is not None
-            self._pending = request
+            # The source array is already owned and read-only; copy only the request
+            # envelope when attaching the invalidation token, not the whole frame.
+            owned = copy(request)
+            object.__setattr__(owned, 'reset_token', self._epoch)
+            self._pending = owned
             self._condition.notify()
             return True
 
@@ -191,7 +215,15 @@ class PerceptionWorker:
                     if self._stop.is_set():
                         break
                     if error is None:
-                        perception, inference_ms, completed_ns = payload
+                        if len(payload) == 3:
+                            perception, inference_ms, completed_ns = payload
+                            pass_times = (None, None)
+                        else:
+                            perception, inference_ms, completed_ns, pass_times = payload
+                        if (not isinstance(pass_times, tuple) or len(pass_times) != 2 or any(
+                                v is not None and (not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0)
+                                for v in pass_times)):
+                            raise ValueError("Invalid perception pass timings")
                         if (not isinstance(perception, PerceptionFrame) or perception.metadata != request.metadata
                                 or not math.isfinite(inference_ms) or inference_ms < 0
                                 or type(completed_ns) is not int or completed_ns < request.read_ns):
@@ -210,7 +242,8 @@ class PerceptionWorker:
                             self.error = error
                             self._pending = None
                     perception, inference_ms, completed_ns = None, 0.0, time.perf_counter_ns()
-                result = PerceptionResult(request, perception, inference_ms, completed_ns, error)
+                    pass_times = (None, None)
+                result = PerceptionResult(request, perception, inference_ms, completed_ns, error, *pass_times)
                 with self._condition:
                     self._active = None
                     self.completed += 1

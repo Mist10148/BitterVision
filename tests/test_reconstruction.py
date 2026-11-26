@@ -793,6 +793,45 @@ class ImmediatePerception:
 
 
 class DiagnosticTest(unittest.TestCase):
+    def test_inspector_opens_once_updates_and_stays_closed_until_reopened(self):
+        with ExitStack() as stack:
+            model, capture, controller = Mock(), Mock(), Mock()
+            model.detect_for_video.return_value = types.SimpleNamespace(pose_landmarks=[], segmentation_masks=[])
+            capture.read.return_value = (True, np.full((480, 640, 3), 123, np.uint8))
+            controller.worker.close.return_value = None
+            controller.status = ReconstructionStatus("running", "test")
+            counter_result = iter(range(1, 30))
+            def update(frame, tracking, interaction, covered):
+                controller.covered = covered
+                number = next(counter_result)
+                req = types.SimpleNamespace(request_id=number, metadata=tracking.metadata, interaction_generation=0)
+                return types.SimpleNamespace(request=req, error=None, elapsed_ms=1., adapter_ms=1.)
+            controller.update.side_effect = update
+            stack.enter_context(patch("scripts.pose_diagnostic.ReconstructionController", return_value=controller))
+            stack.enter_context(patch("scripts.pose_diagnostic.PerceptionWorker", return_value=ImmediatePerception(model)))
+            for name, value in (("_sha256", "checksum"), ("_open_camera", capture)):
+                stack.enter_context(patch("scripts.pose_diagnostic." + name, return_value=value))
+            stack.enter_context(patch("scripts.pose_diagnostic.MODEL_PATHS", {"full": Mock()}))
+            windows = stack.enter_context(patch.object(cv2, "namedWindow"))
+            for name in ("destroyWindow", "createTrackbar", "imshow"):
+                stack.enter_context(patch.object(cv2, name))
+            rendered = stack.enter_context(patch("scripts.pose_diagnostic.render_snapshot", return_value=np.zeros((4, 4, 3), np.uint8)))
+            keys = iter([-1, ord("i"), -1, -1, -1, ord("i"), -1, ord("q")])
+            step = [0]
+            def wait(_):
+                step[0] += 1
+                return next(keys)
+            stack.enter_context(patch.object(cv2, "waitKey", side_effect=wait))
+            stack.enter_context(patch.object(cv2, "getWindowProperty", side_effect=lambda name, prop: 0 if "snapshot" in name and step[0] == 4 else 1))
+            stack.enter_context(patch("sys.stdout", new_callable=io.StringIO))
+            ticks = iter(range(10000))
+            clock = lambda: 1_000_000_000 + next(ticks) * 1_000_000
+            mp_stub = types.SimpleNamespace(Image=lambda **kw: kw, ImageFormat=types.SimpleNamespace(SRGB="rgb"))
+            self.assertEqual(run_diagnostic(0, "full", False, cv2, mp_stub, np, clock_ns=clock, reconstruct=True), 0)
+            self.assertEqual(sum("snapshot" in call.args[0] for call in windows.call_args_list), 2)
+            # Two updates before dismissal and two only after the explicit reopen.
+            self.assertEqual(rendered.call_count, 4)
+
     def test_cli_enables_reconstruction_without_saving(self):
         with patch.dict("sys.modules", {"mediapipe": Mock()}), patch(
                 "scripts.pose_diagnostic.run_diagnostic", return_value=0) as runner:
@@ -851,6 +890,7 @@ class DiagnosticTest(unittest.TestCase):
             stack.enter_context(patch.object(cv2, "destroyWindow"))
             shown = stack.enter_context(patch.object(cv2, "imshow"))
             rendered = stack.enter_context(patch("scripts.pose_diagnostic.render_operator", wraps=render_operator))
+            snapshot_render = stack.enter_context(patch("scripts.pose_diagnostic.render_snapshot", wraps=render_snapshot))
             stack.enter_context(patch.object(cv2, "createTrackbar"))
             stack.enter_context(patch.object(cv2, "setTrackbarPos"))
             stack.enter_context(patch("sys.stdout", new_callable=io.StringIO))
@@ -880,7 +920,8 @@ class DiagnosticTest(unittest.TestCase):
                 self.assertEqual(tracking.metadata, interaction.metadata)
                 self.assertEqual(frame.shape[:2], (tracking.metadata.height, tracking.metadata.width))
             self.assertEqual(worker.submit.call_count, 1)
-            self.assertEqual(sum("snapshot" in call.args[0] for call in windows.call_args_list), 1)
+            self.assertEqual(sum("snapshot" in call.args[0] for call in windows.call_args_list), 0)
+            snapshot_render.assert_not_called()
             self.assertEqual(sum("operator" in call.args[0] for call in shown.call_args_list), 27)
             self.assertTrue(any(np.any(call.args[3].frame == 70) for call in rendered.call_args_list))
             self.assertFalse(controller.valid.any())

@@ -122,14 +122,26 @@ class SecondPassLandmarker:
         import numpy
         self.mp, self.cv2, self.np = mp, cv2, numpy
         self.video, self.image = video, image
+        self.last_primary_ms = None
+        self.last_second_ms = None
 
-    def detect_for_video(self, image, timestamp_ms):
+    def detect_for_video(self, image, timestamp_ms, recovery=None):
+        started = time.perf_counter_ns()
         result = self.video.detect_for_video(image, timestamp_ms)
+        self.last_primary_ms = (time.perf_counter_ns() - started) / 1e6
+        self.last_second_ms = None
+        self.last_guided = False
         poses = list(getattr(result, "pose_landmarks", None) or [])
         masks = list(getattr(result, "segmentation_masks", None) or [])
         # Runs on every one-person frame: hug timing needs pairs on consecutive frames.
         if len(poses) != 1 or len(masks) != 1:
             return result
+        if recovery is not None:
+            attempted, recovered, detector_ms = recovery(result, self.image)
+            if attempted:
+                self.last_second_ms = detector_ms
+                self.last_guided = True
+                return recovered
         np, cv2 = self.np, self.cv2
         rgb = np.asarray(image.numpy_view())
         mask = _mask_array(masks[0], np)
@@ -138,8 +150,10 @@ class SecondPassLandmarker:
         covered = cv2.dilate((mask > 0.5).astype(np.uint8), np.ones((self.DILATION, self.DILATION), np.uint8))
         doctored = rgb.copy()
         doctored[covered > 0] = self.FILL
+        second_started = time.perf_counter_ns()
         extra = self.image.detect(self.mp.Image(image_format=self.mp.ImageFormat.SRGB,
                                                 data=np.ascontiguousarray(doctored)))
+        self.last_second_ms = (time.perf_counter_ns() - second_started) / 1e6
         height, width = covered.shape
         first_center, first_length = _torso_px(poses[0], width, height)
         for pose, extra_mask in zip(getattr(extra, "pose_landmarks", None) or [],
@@ -518,7 +532,8 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
     window_created = False
     debug_created = False
     snapshot_created = False
-    snapshot_id = dismissed_snapshot = None
+    snapshot_id = None
+    inspector_enabled = False
     reconstructor = None
     perception_worker = None
     capture_sequence = processed_count = stale_count = 0
@@ -584,7 +599,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
 
     def invalidate_perception(clear_cache=False, retry=False):
         nonlocal last_dashboard, last_display_read_ns
-        nonlocal snapshot_created, debug_created
+        nonlocal snapshot_created, snapshot_id, debug_created
         if metrics is not None:
             metrics.invalidate('pipeline reset' if clear_cache else 'interaction invalidation', clock_ns())
         perception_worker.invalidate(retry=retry)
@@ -601,6 +616,7 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
         if snapshot_created:
             close_window(snapshot_window)
             snapshot_created = False
+            snapshot_id = None
         if debug_created:
             close_window(debug_window)
             debug_created = False
@@ -728,6 +744,10 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                         ready = True
                         if metrics is not None:
                             metrics.sample('perception_model_ms', inference_ms)
+                            if completion.primary_ms is not None:
+                                metrics.sample('perception_primary_ms', completion.primary_ms)
+                            if completion.second_ms is not None:
+                                metrics.sample('perception_second_ms', completion.second_ms)
                             metrics.sample('source_to_perception_complete_ms', (completion.completed_ns - read_ns) / 1e6)
                             metrics.sample('perception_transport_ms', (now_ns - completion.completed_ns) / 1e6)
                     else:
@@ -834,18 +854,20 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                             metrics.result(snapshot, clock_ns())
                         available = snapshot is not None and snapshot.error is None
                         new_id = snapshot.request.request_id if available else None
-                        if snapshot_created and new_id != snapshot_id:
+                        if snapshot_created and not available:
                             close_window(snapshot_window)
                             snapshot_created = False
-                        if available and new_id != dismissed_snapshot:
+                            snapshot_id = None
+                        if inspector_enabled and available:
                             if not snapshot_created:
                                 cv2.namedWindow(snapshot_window, cv2.WINDOW_AUTOSIZE)
                                 snapshot_created = True
+                            if new_id != snapshot_id:
                                 snapshot_id = new_id
                                 print(f"RECONSTRUCTION snapshot-ready request={new_id} frame={snapshot.request.metadata.frame_id} "
                                       f"scene={snapshot.request.metadata.scene_generation} interaction={snapshot.request.interaction_generation} "
                                       f"total_ms={snapshot.elapsed_ms:.1f} adapter_ms={snapshot.adapter_ms:.1f}")
-                            cv2.imshow(snapshot_window, render_snapshot(snapshot))
+                                cv2.imshow(snapshot_window, render_snapshot(snapshot))
                         render_started_ns = clock_ns() if metrics is not None else 0
                         dashboard = (operator_renderer or render_operator)(frame, tracked, interaction_result, reconstructor.covered, controls, timing,
                                                     reconstruction=reconstructor.status)
@@ -895,7 +917,8 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                         snapshot_visible = False
                     if not snapshot_visible:
                         snapshot_created = False
-                        dismissed_snapshot = snapshot_id
+                        snapshot_id = None
+                        inspector_enabled = False
             else:
                 window_visible = cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) >= 1
             submitted_ns = clock_ns()
@@ -954,6 +977,12 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                     cv2.setTrackbarPos(TRACKBAR, window, controls.requested)
                 elif key == ord("g"):
                     controls.debug = not controls.debug
+                elif key == ord("i") and reconstruct:
+                    inspector_enabled = not inspector_enabled
+                    if not inspector_enabled and snapshot_created:
+                        close_window(snapshot_window)
+                        snapshot_created = False
+                        snapshot_id = None
 
             if key == ord("q") or (operator and key == 27) or not window_visible:
                 break

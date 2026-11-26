@@ -50,6 +50,26 @@ class GeometryTest(unittest.TestCase):
     def evaluate(self, *observations, config=None):
         return HugEvidenceCalculator(config).update(tracked(observations=observations)).pairs[0]
 
+    def test_extreme_apparent_scale_difference_does_not_confirm_overlap(self):
+        first = observation(x=200, length=240, arms={15: (420, 200, 1, 1)})
+        second = observation(2, x=300, length=100, arms={})
+        pair = self.evaluate(first, second)
+        self.assertEqual(pair.proximity.status, "unavailable")
+        self.assertIn("scale ratio", pair.proximity.reason)
+        self.assertEqual(pair.status, "unavailable")
+        direct = self.evaluate(observation(x=200, length=240), second)
+        self.assertEqual(direct.proximity.status, "pass")
+
+    def test_raised_arm_alone_cannot_confirm_on_weak_outline_contact(self):
+        first = observation(x=200, arms={15: (480, 200, 1, 1)})
+        second = observation(2, x=330, arms={})
+        pair = self.evaluate(first, second)
+        self.assertTrue(pair.raised_only)
+        self.assertGreaterEqual(pair.contact.value, .01)
+        self.assertLess(pair.contact.value, .2)
+        self.assertEqual(pair.contact.status, "unavailable")
+        self.assertEqual(pair.status, "unavailable")
+
     def test_non_square_adapter_geometry_is_not_converted_twice(self):
         poses = []
         for person in (observation(), observation(2, 320, length=140)):

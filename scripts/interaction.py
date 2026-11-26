@@ -83,6 +83,7 @@ class InteractionMachine:
         self._generation = 0
         self._previous: FrameMetadata | None = None
         self._enabled = False
+        self._blocked_pair = None
         self._clear(False)
 
     def _clear(self, enabled):
@@ -93,6 +94,8 @@ class InteractionMachine:
         self._adverse_since = None
         self._blend_since = None
         self._pair_anchor = None
+        self._strong_contact_seen = False
+        self._weak_contact_since = None
 
     def _invalidate(self, enabled):
         self._generation += 1
@@ -102,6 +105,7 @@ class InteractionMachine:
         """Invalidate work and ordering baseline, preserving monotonic generations."""
         self._invalidate(self._enabled)
         self._previous = None
+        self._blocked_pair = None
 
     def _validate(self, tracking, evidence):
         metadata = tracking.metadata
@@ -138,14 +142,23 @@ class InteractionMachine:
         return pairs, trusted_ids
 
     def _select(self, pairs, trusted_ids):
+        if self._blocked_pair in pairs:
+            blocked = pairs[self._blocked_pair]
+            if blocked.status == "pass" and not self._weak_contact(blocked):
+                self._blocked_pair = None
         passing = [key for key, pair in pairs.items()
-                   if pair.status == "pass" and set(key) <= trusted_ids]
+                   if pair.status == "pass" and set(key) <= trusted_ids and key != self._blocked_pair]
         if len(passing) != 1:
             return "Multiple passing pairs; waiting for one pair" if passing else "Searching for one passing pair"
         self._generation += 1
         self._pair = passing[0]
         self._state = InteractionState.CANDIDATE
         return "Candidate started; observed qualifying time is zero"
+
+    @staticmethod
+    def _weak_contact(pair):
+        return (pair.raised_only and pair.contact is not None and pair.contact.value is not None
+                and pair.contact.value < .2)
 
     def _finish(self, metadata, trusted_ids, reason, event=None, blended_index=None):
         self._previous = metadata
@@ -164,9 +177,11 @@ class InteractionMachine:
             metadata.scene_generation, metadata.width, metadata.height, metadata.transform
         ) != (previous.scene_generation, previous.width, previous.height, previous.transform)
         if reset or scene_changed:
+            self._blocked_pair = None
             self._invalidate(enabled)
             return self._finish(metadata, trusted_ids, "Explicit reset" if reset else "Scene coordinates changed")
         if not enabled:
+            self._blocked_pair = None
             if self._enabled:
                 self._invalidate(False)
             return self._finish(metadata, trusted_ids, "Interaction mode disabled")
@@ -213,12 +228,28 @@ class InteractionMachine:
             if self._duration + EPSILON >= config.confirmation_duration:
                 self._duration = config.confirmation_duration
                 self._state = InteractionState.CONFIRMED
+                self._strong_contact_seen = bool(pair.contact and pair.contact.value is not None
+                                                 and pair.contact.value >= .2)
                 event = ConfirmationEvent(self._pair, metadata, self._generation)
                 return self._finish(metadata, trusted_ids, "Hug confirmed from observed qualifying time", event)
             return self._finish(metadata, trusted_ids, "Accumulating observed same-pair evidence")
 
         # A single nearby outline can be the two confirmed people merged by the detector.
         # Keep this distinct from trusted identity, bounded in time and never include bystanders.
+        if trusted and pair is not None:
+            if pair.contact is not None and pair.contact.value is not None and pair.contact.value >= .2:
+                self._strong_contact_seen = True
+            if self._strong_contact_seen and self._weak_contact(pair):
+                if self._weak_contact_since is None:
+                    self._weak_contact_since = now
+                elif now - self._weak_contact_since >= .6 - EPSILON:
+                    blocked = self._pair
+                    self._invalidate(True)
+                    self._blocked_pair = blocked
+                    return self._finish(metadata, trusted_ids, "Contact weakened; interaction ended")
+            elif pair.status == "pass":
+                self._weak_contact_since = None
+
         if (not trusted and self._pair_anchor and len(tracking.observations) == 1
                 and gap <= config.max_observation_gap + EPSILON):
             obs = tracking.observations[0]

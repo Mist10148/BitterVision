@@ -287,3 +287,12 @@ and a bounded empty-detection hold to the live cover and reconstruction pipeline
 with automated tests and an offline replay of the same local private recording.
 The resulting estimate is partial and may hide background or miss body parts. It
 has not been validated in a live participant trial.
+
+
+On November 26, at the team member’s request, OpenAI Codex made reconstruction snapshot inspection opt-in, added an inspector control for OpenCV and Qt, and performed a local crop-guided partner-recovery experiment. The experiment was not adopted because identity, duplicate and bystander validation remained incomplete. Footage and inspection images stayed local. Live camera testing and human review remain pending.
+
+
+In a November 26 follow-up, OpenAI Codex added provisional rejection of the raised-arm fallback for extreme apparent pair-scale differences and separate detector-pass telemetry after testing local recordings. The scale rule can miss valid interactions between differently sized people. Guided partner recovery and smaller inference input were evaluated but not adopted; sustained tracking and live performance remain unverified.
+
+
+In the subsequent November 26 follow-up, OpenAI Codex added a current-frame, appearance-guided partner crop and a weak-contact release rule. The guided detector improved one local held-hug replay but reduced first-hug coverage on the November 24 regression and increased measured offline engine time. The search hint is not facial identity or a substitute for current image evidence; live and crossing-bystander testing remain open.

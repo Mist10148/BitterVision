@@ -71,8 +71,15 @@ class BridgeUnitTest(unittest.TestCase):
         bridge.dismiss_reconstruction()
         self.assertEqual(gui.getWindowProperty(snapshot_window, 0), 0)
         self.assertIsNone(bridge.view().reconstruction_image)
+        # Later results do not reopen a dismissed inspector.
+        gui.imshow(snapshot_window, image + 3)
+        gui.imshow(snapshot_window, image + 4)
+        self.assertIsNone(bridge.view().reconstruction_image)
+        # A new explicit open re-enables delivery.
         gui.namedWindow(snapshot_window)
         self.assertEqual(gui.getWindowProperty(snapshot_window, 0), 1)
+        gui.imshow(snapshot_window, image + 5)
+        self.assertEqual(bridge.view().reconstruction_image[0, 0, 0], 5)
         gui.destroyWindow("BitterVision debug - camera 0")
         self.assertIsNone(bridge.view().debug_image)
         self.assertEqual(gui.getWindowProperty(main_window, 0), 1)

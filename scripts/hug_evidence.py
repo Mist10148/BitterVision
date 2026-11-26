@@ -31,12 +31,15 @@ class HugEvidenceConfig:
     contact: float = 0.01
     contact_dilation: float = 0.13  # outline growth in mean torso lengths before testing contact
     raised_wrist: float = 1.0  # allows a lower arm position in a partial embrace
+    max_pair_scale_ratio: float = 2.2  # extreme apparent size differences are ambiguous in a 2-D view
 
     def __post_init__(self):
         if any(not math.isfinite(v) or v <= 0 for v in vars(self).values()):
             raise ValueError("Evidence thresholds must be finite and positive")
         if self.visibility > 1:
             raise ValueError("Visibility threshold must be at most one")
+        if self.max_pair_scale_ratio < 1:
+            raise ValueError("Pair scale ratio must be at least one")
 
 
 @dataclass(frozen=True)
@@ -55,6 +58,7 @@ class PairEvidence:
     status: EvidenceStatus
     arm_features: tuple[str, ...] = ()
     contact: CueEvidence | None = None
+    raised_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -107,14 +111,14 @@ def _arm_evidence(first, second, scale, config):
                 raised.append(f"{label} wrist raised ({height:.2f} torso below shoulders)")
     features = [(value, label) for value, label in features if math.isfinite(value)]
     if not features:
-        return CueEvidence("unavailable", None, "No usable wrist or forearm"), ()
+        return CueEvidence("unavailable", None, "No usable wrist or forearm"), (), False
     minimum = min(value for value, _ in features)
     contributors = tuple(label for value, label in features if math.isclose(value, minimum, abs_tol=1e-9))
     cue = _cue(minimum, config.arm_distance, "Arm distance / pair scale")
     if cue.status == "fail" and raised:
         # Arms wrapped behind a partner's back sit far from their torso center but stay raised.
-        return CueEvidence("pass", minimum, f"{cue.reason}; arms raised as in an embrace"), tuple(raised)
-    return cue, contributors
+        return CueEvidence("pass", minimum, f"{cue.reason}; arms raised as in an embrace"), tuple(raised), True
+    return cue, contributors, False
 
 
 def _contact_evidence(first, second, scale, config):
@@ -187,7 +191,12 @@ class HugEvidenceCalculator:
             scale = first.torso_length / 2 + second.torso_length / 2
             distance = math.dist(first.torso_center, second.torso_center) / scale
             proximity = _cue(distance, config.proximity, "Torso distance / pair scale")
-            arm, contributors = _arm_evidence(first, second, scale, config)
+            arm, contributors, raised_only = _arm_evidence(first, second, scale, config)
+            ratio = max(first.torso_length, second.torso_length) / min(first.torso_length, second.torso_length)
+            if ratio > config.max_pair_scale_ratio and raised_only:
+                proximity = CueEvidence("unavailable", distance,
+                                        f"Pair scale ratio {ratio:.2f} exceeds {config.max_pair_scale_ratio:.2f}; "
+                                        "raised-arm fallback is ambiguous")
             samples = list(history.get(pair, ()))
             matched = first.status == second.status == "matched"
             if not matched:
@@ -211,12 +220,16 @@ class HugEvidenceCalculator:
             samples.append((now, distance))
             next_history[pair] = samples
             contact = _contact_evidence(first, second, scale, config)
+            if (raised_only and contact.status == "pass" and contact.value is not None
+                    and contact.value < .2):
+                contact = CueEvidence("unavailable", contact.value,
+                                      "Weak outline contact is insufficient for raised-arm fallback")
             cues = (proximity, arm, contact, movement)
             # Movement can veto (moving apart) but cannot block: hugs rarely give 0.5 s of unbroken history.
             required = (proximity, arm, contact)
             status = ("fail" if any(cue.status == "fail" for cue in cues) else
                       "pass" if matched and all(cue.status == "pass" for cue in required) else "unavailable")
-            pairs.append(PairEvidence(pair, proximity, arm, movement, status, contributors, contact))
+            pairs.append(PairEvidence(pair, proximity, arm, movement, status, contributors, contact, raised_only))
         # Commit after validation/calculation; missing pairs lose all earlier history.
         self._history = next_history
         self._previous = metadata

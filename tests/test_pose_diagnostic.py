@@ -38,6 +38,21 @@ def person_mask(left, right):
 
 
 class SecondPassTest(unittest.TestCase):
+    def test_pass_timings_distinguish_inference_from_skipped_second_pass(self):
+        video, image = Mock(), Mock()
+        video.detect_for_video.return_value = types.SimpleNamespace(
+            pose_landmarks=[pose(200)], segmentation_masks=[person_mask(150, 250)])
+        image.detect.return_value = types.SimpleNamespace(pose_landmarks=[], segmentation_masks=[])
+        model = SecondPassLandmarker(FAKE_MP, video, image)
+        frame = FakeImage(np.full((480, 640, 3), 30, dtype=np.uint8))
+        model.detect_for_video(frame, 7)
+        self.assertGreaterEqual(model.last_primary_ms, 0)
+        self.assertGreaterEqual(model.last_second_ms, 0)
+        video.detect_for_video.return_value = types.SimpleNamespace(pose_landmarks=[], segmentation_masks=[])
+        model.detect_for_video(frame, 8)
+        self.assertGreaterEqual(model.last_primary_ms, 0)
+        self.assertIsNone(model.last_second_ms)
+
     def run_pass(self, first_poses, first_masks, extra_poses, extra_masks):
         video, image = Mock(), Mock()
         video.detect_for_video.return_value = types.SimpleNamespace(

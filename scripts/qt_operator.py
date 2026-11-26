@@ -20,7 +20,7 @@ except ImportError:
     from qt_bridge import ESC, OperatorBridge, tee_output
 
 REFRESH_MS = 33
-SHORTCUT_KEYS = set("drgqsc[]0123456")
+SHORTCUT_KEYS = set("drgqsci[]0123456")
 TONES = {"idle": "#3fb950", "candidate": "#d29922", "threat": "#f85149", "uncertain": "#db6d28", "disabled": "#6e7681"}
 STYLE = """
 * { font-family: 'Segoe UI', 'Inter', sans-serif; color: #e6e8ec; }
@@ -246,6 +246,7 @@ class OperatorWindow(QMainWindow):
         self.setCentralWidget(root)
         self.diagnostics = ImageWindow("Pipeline diagnostics - g", lambda: self._press("g"))
         self.reconstruction = ImageWindow("Reconstruction snapshot", bridge.dismiss_reconstruction)
+        self.reconstruction.setAttribute(Qt.WA_ShowWithoutActivating, True)
         self.resize(1440, 860)
         self._timer = QTimer(self, interval=REFRESH_MS, timeout=self._tick)
         self._timer.start()
@@ -349,7 +350,8 @@ class OperatorWindow(QMainWindow):
         self.debug_button = _button("Diagnostics  g", lambda: self._press("g"), "Pipeline diagnostics window (g)")
         grid.addWidget(self.debug_button, 6, 1)
         if self._info["reconstruct"]:
-            grid.addWidget(_button("Reopen camera  c", lambda: self._press("c"), "Reopen the camera (c)"), 7, 0, 1, 2)
+            grid.addWidget(_button("Reopen camera  c", lambda: self._press("c"), "Reopen the camera (c)"), 7, 0)
+            grid.addWidget(_button("Inspect  i", lambda: self._press("i"), "Toggle reconstruction inspector (i)"), 7, 1)
         return grid
 
     def _build_cards(self):

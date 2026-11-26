@@ -245,7 +245,7 @@ It shows the original and filtered feeds side by side at their true aspect ratio
 
 `--reconstruct` enables operator mode with separate local spawned perception and reconstruction processes. Each worker retains one active input, one replaceable newest pending input, and one completion. MediaPipe runs once per submitted source in CPU VIDEO mode. Accepted perception includes its original frame, landmarks, masks, and read timestamp. Both comparison panels and the selected effect use that same source. The live view uses accepted cached reconstruction where valid and current cover elsewhere. Trusted current targets request new uncovered regions as needed. Model loading, inference, serialization, and transfers run outside the UI loop. Reconstruction defaults to a 320-pixel long side, aspect-preserving padding, float32, and CUDA only.
 
-The display reports partial coverage, reconstructing, or reconstruction unavailable as appropriate. **PEACE RESTORED** requires a trusted active interaction, complete selected-pair coverage, a nonempty target, and valid reconstruction for every target pixel. A successful result opens a separate source/result snapshot with its originating frame, pair, generation, and timings; it is not a live view or recovered ground truth. Uncovered target pixels retain black cover, and pixels outside the current effect remain live.
+The display reports partial coverage, reconstructing, or reconstruction unavailable as appropriate. **PEACE RESTORED** requires a trusted active interaction, complete selected-pair coverage, a nonempty target, and valid reconstruction for every target pixel. Press **i** to open or close the optional source/result inspector. It starts closed, reuses its window for later results, and stays closed after dismissal until reopened. It shows the originating frame, pair, generation, and timings; it is not a live view or recovered ground truth. The **g** diagnostics toggle remains independent. Uncovered target pixels retain black cover, and pixels outside the current effect remain live.
 
 Reset, mode-off, sensitivity/scene changes, interaction termination, and identity uncertainty discard pending work and visible snapshots; obsolete active work may finish but its result/error is rejected. Timeout or failure leaves covering usable. Fix the setup and press **r**, then reconfirm, to retry. Current inference failures remain latched across later interactions, mode/sensitivity changes, and camera recovery until explicit reset. The active timeout is 120 seconds including worker startup/loading; reported total time also includes queue waiting. Shutdown has a two-second worker cleanup budget and reports cleanup failures.
 
@@ -333,7 +333,9 @@ For a separately arranged live trial, add `--metrics-output outputs/MY_NEW_RUN`
 to the normal `pose_diagnostic.py --reconstruct` command. That directory must
 not already exist. `--long-side` changes reconstruction cost; 320 and FP32 remain
 the defaults pending representative quality review. Application timing excludes
-sensor buffering and physical display latency. See [measured results and open
+sensor buffering and physical display latency. Telemetry reports primary and masked
+second-pass inference separately; the second-pass distribution only includes frames
+on which that pass ran. See [measured results and open
 validation](docs/TEST_REPORT.md).
 
 ### Integrated participant validation (Task 3.7)

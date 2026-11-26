@@ -738,6 +738,8 @@ Task 3.7 is 2/9 checked and remains in progress, with no Phase 3 exit claim.
 
 - [ ] Finalize sensitivity controls and labels using the calibrated ranges; show the actual setting used for the demo.
 - [ ] Verify readable status text for every implemented state, including partial reconstruction and failure.
+- [ ] Verify the opt-in reconstruction inspector and non-activating window behavior in both OpenCV and Qt with multiple live completions and dismissal.
+- [ ] Verify partner recovery, confirmed-pair retention, ordinary-action negatives, separation, departure and bystander crossings on the November 26 recording and a consented live run.
 - [ ] Verify all controls have usable keyboard access and visible instructions.
 - [ ] Verify the two previews remain aligned, labeled, and readable at the actual presentation resolution.
 - [ ] Ensure debug overlays can be hidden without hiding honest performance/status information.
