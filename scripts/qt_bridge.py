@@ -100,6 +100,8 @@ class BridgeView:
     debug_image: object | None
     reconstruction_image: object | None
     scenario: str | None
+    started_at: float = 0.0
+    confirmations: tuple = ()  # (monotonic time, pair) per backend confirmation event, oldest first
 
 
 class OperatorBridge:
@@ -112,6 +114,8 @@ class OperatorBridge:
         self._snapshot = self._fallback = self._debug_image = self._reconstruction_image = None
         self._snapshot_dismissed = False
         self._scenario = None
+        self._started_at = clock()
+        self._confirmations = ()
         self.closed = threading.Event()
         self.logs = deque(maxlen=500)
 
@@ -128,7 +132,7 @@ class OperatorBridge:
     def view(self):
         with self._lock:
             return BridgeView(self._version, self._snapshot, self._fallback, self._debug_image,
-                              self._reconstruction_image, self._scenario)
+                              self._reconstruction_image, self._scenario, self._started_at, self._confirmations)
 
     def is_stale(self, snapshot):
         return snapshot is None or self._clock() - snapshot.published_at > STALE_SECONDS
@@ -152,8 +156,11 @@ class OperatorBridge:
         """Keep the classic image (stills still save it) and publish the real state."""
         image = render_operator(frame, tracking, interaction, covered, controls, timing, reconstruction)
         snapshot = build_snapshot(frame, tracking, interaction, covered, controls, timing, reconstruction, self._clock())
+        event = interaction.confirmation_event
         with self._lock:
             self._snapshot = snapshot
+            if event is not None:  # the backend's own confirmation, counted once per event
+                self._confirmations = self._confirmations + ((snapshot.published_at, event.pair),)
             self._version += 1
         return image
 
