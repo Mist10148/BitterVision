@@ -1284,3 +1284,53 @@ An alternating, identical-input comparison measured full `PoseEngine` p50/p95 64
 | November 24 coverage regression | FAILED | First hug 54/75 vs previous 61/75; second 48/63 vs 55/63. |
 | Speed | FAILED | Offline guided engine p50 80.07 ms vs masked baseline 64.42 ms; no fresh camera measurement. |
 | Real bystander crossing, departure and live trial | COULD-NOT-RUN | No suitable live participant session or unobstructed labeled crossing was available. |
+
+
+## November 26, 2026: review of 4b24b36, cover hold, inspector reuse and camera rate
+
+The checkout started clean at 4b24b36 (pushed to origin/main), not 761ebb2. All replays use the production `PoseEngine` → `ParticipantTracker` → `HugEvidenceCalculator` → `InteractionMachine` → `CoverStabilizer` on every sixth frame at source timestamps, Lite model, BGR input. November 26 uses ORIGINAL `frame[179:580, 74:608]` resized to 640 x 480 (INTER_LINEAR), Standard; frames whose ORIGINAL header strip differs from the 45 s reference (snapshot popups) are skipped, which removes most of 25–38.4 s. November 24 uses `frame[279:639, 141:621]`, High. The 761ebb2 baseline was replayed from an exported copy of that commit's `scripts/` on identical frames. Sample counts differ by one from earlier reports because of window boundaries.
+
+Findings on 4b24b36: guided recovery fixed the November 26 second hug and the 0:06–0:11 false trigger (761ebb2 falsely confirmed at 9.6 s while the participants stood apart, one with a hand behind the head). The November 24 coverage loss had two causes. (1) At 19.9 s the tracker gave the merged outline a new ID because the two stored clothing fingerprints were within the 0.15 re-identification margin (0.295 vs 0.343; 761ebb2: 0.294 vs 0.511); the interaction machine still held it as the pair's blended outline, but the cover stabilizer treated the new ID as a possible bystander and dropped the hold before the empty-detection frames. (2) Hug 2 confirmed 0.7 s later because raised-arm-only samples with weak outline contact (0.14–0.18) are now unavailable; apart raised-arm samples on November 26 reached 0.10, so the 0.2 cutoff was kept rather than leave a 0.03 margin from one example.
+
+Changes: `CoverStabilizer` no longer treats the single outline the interaction machine has marked as blended as a bystander (a second observation still disables the hold). An open OpenCV reconstruction inspector is no longer destroyed when a result ends; it keeps its last image and is not recreated on the next interaction. Camera opening tries Media Foundation before DirectShow. Rejected: removing primary-person pixels from guided masks (November 26 [60,69) eligible pairs fell 79 → 44) and skipping fingerprint learning on guided frames (no change). DirectShow MJPG/30 fps requests were ignored (still YUY2, 10 fps).
+
+| Replay metric | 761ebb2 | 4b24b36 | This change |
+| --- | --- | --- | --- |
+| Nov 26 [60,69) eligible / passing pairs | 10 / 0 | 79 / 76 | 79 / 76 |
+| Nov 26 second hug confirmation, effect | none, 0/90 | 60.3 s, 87/90 | 60.3 s, 87/90 |
+| Nov 26 release after separation | n/a | effect ends 70.6 s | effect ends 70.6 s, off through 71.5 s |
+| Nov 26 apart 5–11 s: confirmations, effect | 1 (9.6 s), 14/38 | 0, 0/38 | 0, 0/38 |
+| Nov 26 first hug 13–25 s: effect, longest gap after confirmation | 84/117, 3.2 s | 102/117, 0.7 s | 102/117, 0.7 s |
+| Nov 26 first held hug: confirmation, gap after confirmation | 45.8 s | 45.3 s, 0 | 45.3 s, 0 |
+| Nov 24 confirmations | 17.0, 43.3 s | 17.1, 44.0 s | 17.1, 44.0 s |
+| Nov 24 hug 1 effect (15.6–23.0) | 60/74 | 54/74 | 58/74 |
+| Nov 24 hug 2 effect (42.5–48.7) | 54/62 | 47/62 | 47/62 |
+| Nov 24 apart 0–15.6 s effect | 0/156 | 0/156 | 0/156 |
+
+Live timing used the normal `pose_diagnostic.main(["--reconstruct", "--model", "lite", "--metrics-output", <new dir>])` entry point for 45 s with an empty scene; only `cv2.waitKey` was wrapped to press q at the deadline. The timing boundary is application read (after `capture.read()` returns) to native display submission; it excludes sensor and driver latency.
+
+| Live metric (no participants) | DirectShow (before) | Media Foundation (after) |
+| --- | --- | --- |
+| Camera reads/s | 9.99 | 23.2 |
+| Distinct processed updates/s | 9.99 | 23.1 |
+| Camera read p50/p95 | 76 / 92 ms | 12 / 57 ms |
+| Primary pass p50/p95 | 11 / 13 ms | 11 / 12 ms |
+| Second pass | did not run | did not run |
+| Tracking + rules + cover | ≈ 2 ms | ≈ 2 ms |
+| Composition / render | 11 / 6 ms | 11 / 6 ms |
+| App read-to-submit p50/p95 | 118 / 135 ms | 67 / 110 ms |
+
+With people present, offline engine time in the hug replays was 50–110 ms p50, so the two-person rate will be lower than 23.1/s; it was not measured live.
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Full automated suite | PASSED | `python -m unittest discover -s tests -v`: 268 tests OK. |
+| Focused regressions | PASSED | Blended outline with new ID keeps hold, extra person cancels it; inspector reused across ended results (one window, one render per result); Media Foundation tried before DirectShow; existing partner-recovery duplicate/bystander/expiry, weak-contact release and Qt bridge dismissal tests pass. |
+| November 26 second-hug retention and release | PASSED | Table above. |
+| November 26 early raised-hand negative | PASSED | No confirmation or effect in 5–11 s. |
+| November 26 first held hug acquisition | FAILED | 39.2–44.3 s identity churn (both people ambiguous, new IDs) before confirmation at 45.3 s; replay gap from popups contributes. |
+| November 24 regression | FAILED | Hug 1 58/74 vs 60/74; hug 2 47/62 vs 54/62 (0.7 s later confirmation). |
+| Camera rate | PASSED | 9.99 → 23.1 distinct updates/s, empty scene. |
+| 15 updates/s with two people, confirmation-to-cover, cold/warm reconstruction | COULD-NOT-RUN | No consented participants in front of the camera. |
+| Automatic popups | PASSED (automated) | Normal path creates zero snapshot windows; live run had no interaction. |
+| OpenCV/Qt focus with real completions, bystander crossing, departure | COULD-NOT-RUN | No live participant session. |

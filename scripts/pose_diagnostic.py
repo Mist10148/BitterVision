@@ -854,10 +854,8 @@ def run_diagnostic(index, model_name, save_stills, cv2, mp, np, clock_ns=None, t
                             metrics.result(snapshot, clock_ns())
                         available = snapshot is not None and snapshot.error is None
                         new_id = snapshot.request.request_id if available else None
-                        if snapshot_created and not available:
-                            close_window(snapshot_window)
-                            snapshot_created = False
-                            snapshot_id = None
+                        # An open inspector keeps its last image between interactions; recreating
+                        # the native window would take focus from the live operator view.
                         if inspector_enabled and available:
                             if not snapshot_created:
                                 cv2.namedWindow(snapshot_window, cv2.WINDOW_AUTOSIZE)

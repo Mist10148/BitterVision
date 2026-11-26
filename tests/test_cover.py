@@ -145,6 +145,25 @@ class CoverTest(unittest.TestCase):
         stabilizer.update(self.frame, uncertain, confirmed(uncertain, trusted=False))
         self.assertFalse(stabilizer.update(self.frame, empty, confirmed(empty, trusted=False)).estimated)
 
+    def test_stabilizer_holds_blended_outline_with_new_id_but_not_with_extra_person(self):
+        # Nov 24 19.9 s: the merged outline got a fresh ID, and the hold dropped before empty frames.
+        stabilizer = CoverStabilizer(hold_seconds=0.6)
+        stabilizer.update(self.frame, self.tracking, confirmed(self.tracking))
+        merged = replace(observation(4, 250, status="new"), mask=rectangle(230))
+        single = tracked(2, 0.1, [merged])
+        blended = replace(confirmed(single, trusted=False), blended_index=merged.result_index)
+        outline = stabilizer.update(self.frame, single, blended)
+        self.assertTrue(outline.estimated)
+        empty = tracked(3, 0.3, [])
+        held = stabilizer.update(self.frame, empty, confirmed(empty, InteractionState.RELEASING, False))
+        self.assertTrue(held.estimated)
+        np.testing.assert_array_equal(held.target_mask, outline.target_mask)
+        bystander = replace(observation(5, 520), mask=rectangle(500))
+        two = tracked(4, 0.4, [merged, bystander])
+        covered = stabilizer.update(self.frame, two, replace(blended, metadata=two.metadata))
+        self.assertFalse(covered.estimated)
+        self.assertFalse(covered.alpha[bystander.mask > 0].any())
+
     def test_only_confirmed_and_trusted_releasing_render(self):
         for state in InteractionState:
             result = self.render(interaction=confirmed(self.tracking, state))

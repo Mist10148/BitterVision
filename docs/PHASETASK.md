@@ -643,6 +643,7 @@ Task 3.6 suite. Physical camera/scene and participant checks remain deferred.
 - [x] Test reduced precision only if compatible with the actual model's operations and output; compare errors/quality before adopting it. Isolated compatibility probe; FP32 retained.
 - [x] Confirm queues remain bounded and input age does not grow steadily during repeated interactions. Ten-minute controlled software soak; representative scene validation pending.
 - [ ] Measure provisional PRD targets: 15 processed updates/second, p95 display delay at or below 250 ms, p95 confirmed-event-to-cover below 100 ms, and first reconstruction near 3 seconds.
+  - November 26: camera delivery was the limit. Media Foundation first raised distinct processed updates from 9.99/s to 23.1/s (app read-to-submit p95 135 → 110 ms) on a live run with no participants; two-person rate, confirmation-to-cover and reconstruction timing remain unmeasured.
 - [x] Label any timing proxy or measurement limitation; do not claim sensor-to-screen accuracy from application timestamps alone.
 - [x] Record targets missed, tuning attempted, remaining limits, and any explicit team-approved scope/target revision.
 
@@ -739,7 +740,9 @@ Task 3.7 is 2/9 checked and remains in progress, with no Phase 3 exit claim.
 - [ ] Finalize sensitivity controls and labels using the calibrated ranges; show the actual setting used for the demo.
 - [ ] Verify readable status text for every implemented state, including partial reconstruction and failure.
 - [ ] Verify the opt-in reconstruction inspector and non-activating window behavior in both OpenCV and Qt with multiple live completions and dismissal.
+  - November 26: an open inspector is now reused across interactions instead of being recreated; automated hidden/open/dismissed/reused checks pass. Live desktop focus check still open.
 - [ ] Verify partner recovery, confirmed-pair retention, ordinary-action negatives, separation, departure and bystander crossings on the November 26 recording and a consented live run.
+  - November 26 recording replay passes for second-hug retention, separation release and the 0:06–0:11 negative; departure, bystander crossing and a consented live run remain open.
 - [ ] Verify all controls have usable keyboard access and visible instructions.
 - [ ] Verify the two previews remain aligned, labeled, and readable at the actual presentation resolution.
 - [ ] Ensure debug overlays can be hidden without hiding honest performance/status information.

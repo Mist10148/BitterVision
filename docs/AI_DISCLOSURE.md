@@ -296,3 +296,6 @@ In a November 26 follow-up, OpenAI Codex added provisional rejection of the rais
 
 
 In the subsequent November 26 follow-up, OpenAI Codex added a current-frame, appearance-guided partner crop and a weak-contact release rule. The guided detector improved one local held-hug replay but reduced first-hug coverage on the November 24 regression and increased measured offline engine time. The search hint is not facial identity or a substitute for current image evidence; live and crossing-bystander testing remain open.
+
+
+On November 26, at the team member's request, Anthropic Claude (Claude Code) reviewed the previous commit against local replays, changed the cover hold so a lone blended outline that the interaction rules already bounded to the pair keeps the cover even when the tracker gives it a new ID, kept an open reconstruction inspector across interactions instead of recreating it, and made camera opening try Media Foundation before DirectShow after measuring 30 versus 10 frames per second on the test camera. Two partner-recovery adjustments were tried and not adopted because replay quality did not improve. Footage, extracted frames and metrics stayed local. Live two-person timing, bystander crossing and a consented live run remain pending.

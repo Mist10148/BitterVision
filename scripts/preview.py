@@ -20,7 +20,9 @@ def _error(index, operation, recovery):
 
 
 def _open_camera(cv2, index):
-    backends = ((cv2.CAP_DSHOW, "DirectShow"), (cv2.CAP_MSMF, "Media Foundation"))
+    # Media Foundation first: on the November 26 test camera DirectShow delivered 10 fps (YUY2,
+    # ignoring MJPG/30 requests) while Media Foundation delivered 30 fps at the same 640x480.
+    backends = ((cv2.CAP_MSMF, "Media Foundation"), (cv2.CAP_DSHOW, "DirectShow"))
     for backend, name in backends:
         capture = None
         try:

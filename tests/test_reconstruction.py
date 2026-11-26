@@ -832,6 +832,44 @@ class DiagnosticTest(unittest.TestCase):
             # Two updates before dismissal and two only after the explicit reopen.
             self.assertEqual(rendered.call_count, 4)
 
+    def test_open_inspector_is_reused_when_results_end_between_interactions(self):
+        with ExitStack() as stack:
+            model, capture, controller = Mock(), Mock(), Mock()
+            model.detect_for_video.return_value = types.SimpleNamespace(pose_landmarks=[], segmentation_masks=[])
+            capture.read.return_value = (True, np.full((480, 640, 3), 123, np.uint8))
+            controller.worker.close.return_value = None
+            controller.status = ReconstructionStatus("running", "test")
+            ids = iter([None, 1, 1, None, None, 2, 2, None])  # two interactions, results cleared between
+            def update(frame, tracking, interaction, covered):
+                controller.covered = covered
+                number = next(ids)
+                if number is None:
+                    return None
+                req = types.SimpleNamespace(request_id=number, metadata=tracking.metadata, interaction_generation=number)
+                return types.SimpleNamespace(request=req, error=None, elapsed_ms=1., adapter_ms=1.)
+            controller.update.side_effect = update
+            stack.enter_context(patch("scripts.pose_diagnostic.ReconstructionController", return_value=controller))
+            stack.enter_context(patch("scripts.pose_diagnostic.PerceptionWorker", return_value=ImmediatePerception(model)))
+            for name, value in (("_sha256", "checksum"), ("_open_camera", capture)):
+                stack.enter_context(patch("scripts.pose_diagnostic." + name, return_value=value))
+            stack.enter_context(patch("scripts.pose_diagnostic.MODEL_PATHS", {"full": Mock()}))
+            windows = stack.enter_context(patch.object(cv2, "namedWindow"))
+            destroyed = stack.enter_context(patch.object(cv2, "destroyWindow"))
+            for name in ("createTrackbar", "imshow"):
+                stack.enter_context(patch.object(cv2, name))
+            rendered = stack.enter_context(patch("scripts.pose_diagnostic.render_snapshot", return_value=np.zeros((4, 4, 3), np.uint8)))
+            stack.enter_context(patch.object(cv2, "waitKey", side_effect=iter([ord("i")] + [-1] * 6 + [ord("q")])))
+            stack.enter_context(patch.object(cv2, "getWindowProperty", return_value=1))
+            stack.enter_context(patch("sys.stdout", new_callable=io.StringIO))
+            ticks = iter(range(10000))
+            clock = lambda: 1_000_000_000 + next(ticks) * 1_000_000
+            mp_stub = types.SimpleNamespace(Image=lambda **kw: kw, ImageFormat=types.SimpleNamespace(SRGB="rgb"))
+            self.assertEqual(run_diagnostic(0, "full", False, cv2, mp_stub, np, clock_ns=clock, reconstruct=True), 0)
+            self.assertEqual(sum("snapshot" in call.args[0] for call in windows.call_args_list), 1)
+            # At most the final exit cleanup closes it; never between the two interactions.
+            self.assertLessEqual(sum("snapshot" in call.args[0] for call in destroyed.call_args_list), 1)
+            self.assertEqual(rendered.call_count, 2)  # once per distinct result, none while empty
+
     def test_cli_enables_reconstruction_without_saving(self):
         with patch.dict("sys.modules", {"mediapipe": Mock()}), patch(
                 "scripts.pose_diagnostic.run_diagnostic", return_value=0) as runner:

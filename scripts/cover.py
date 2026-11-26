@@ -77,8 +77,11 @@ class CoverStabilizer:
             return base
         observations = tracking.observations
         pair = interaction.active_pair or ()
-        if len(observations) > 2 or any(o.track_id is not None and o.track_id not in pair
-                                       for o in observations):
+        # The interaction machine already bounded a lone blended outline to the pair's last location;
+        # its ID is often new because neither stored clothing fingerprint matches a merged body.
+        blended_only = interaction.blended_index is not None and len(observations) == 1
+        if len(observations) > 2 or (not blended_only and any(
+                o.track_id is not None and o.track_id not in pair for o in observations)):
             self.bounds = self.last_fresh = None
             return base
         fresh = base.status in ("covering", "partial") and base.target_mask.any()

@@ -92,6 +92,19 @@ class PreviewExitTest(unittest.TestCase):
         self.assert_clean_exit()
 
 
+class BackendOrderTest(unittest.TestCase):
+    def test_media_foundation_first_with_directshow_fallback(self):
+        from scripts.preview import _open_camera
+        closed, opened = MagicMock(), opened_capture(MagicMock())
+        closed.isOpened.return_value = False
+        cv2 = fake_cv2(None)
+        cv2.VideoCapture.side_effect = [closed, opened]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertIs(_open_camera(cv2, 0), opened)
+        self.assertEqual([c.args[1] for c in cv2.VideoCapture.call_args_list], [cv2.CAP_MSMF, cv2.CAP_DSHOW])
+        closed.release.assert_called_once_with()
+
+
 class CoordinateConventionTest(unittest.TestCase):
     def test_asymmetric_marker_keeps_its_source_coordinates(self):
         frame = np.zeros((480, 640, 3), dtype=np.uint8)
